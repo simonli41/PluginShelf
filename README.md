@@ -1,23 +1,21 @@
-# PluginShelf · macOS 音频插件管理器
+# PluginShelf
 
-PluginShelf 帮你回答三个问题：这台 Mac 装了哪些插件？这个安装包装了哪些文件？今天试装的东西，明天怎样撤回？它提供简体中文原生界面，可以按格式批量停用插件、查看 Installer 收据，也可以把暂存的旧版本恢复到原路径。
+macOS 音频插件管理器。按厂商、格式、类型或安装日期查找插件，查看安装收据，批量停用后可从恢复区还原。
 
-**macOS 15 和 macOS 27 已完成运行验证。** 本地验证使用 macOS 15.5、Apple Silicon。GitHub Actions 在 macOS 15.8.2 和 27.0.1 上运行同一份 arm64／x86_64 通用 App，并分别运行测试。[运行记录](https://github.com/simonli41/PluginShelf/actions/runs/46352454508)
+**[下载 v0.4.7 PKG](https://github.com/simonli41/PluginShelf/releases/download/v0.4.7/PluginShelf-0.4.7-universal.pkg)** · [发布记录](https://github.com/simonli41/PluginShelf/releases) · [v0.4.7 源码](https://github.com/simonli41/PluginShelf/tree/v0.4.7) · [从源码构建](#从源码构建)
 
-![PluginShelf 象牙白界面，左边是导航，中间是插件库，右边显示所选插件和快捷操作](docs/plugin-library.png)
+**macOS 15.0 及以上 · Apple Silicon 与 Intel · 简体中文**
 
-图中是用虚构插件生成的实际应用界面。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/simonli41/PluginShelf/refs/heads/main/docs/plugin-library-dark.png">
+  <img alt="PluginShelf 插件库，左侧是导航，中间是格式筛选和插件列表，右侧停靠插件详情" src="docs/plugin-library.png">
+</picture>
 
-## 0.3.1 拉丝金属面板
-
-- 象牙白和黑面板都使用横向金属拉丝、边沿反光和凹槽阴影。胡桃木侧栏与黄铜操作键保留了录音设备的经典配色。外观可在侧栏底部切换。
-- 按 **⌘F** 直接聚焦插件搜索。格式栏一键筛选，快捷区可查看收藏或待分类插件。启用条件可逐项移除。
-- 宽窗口右侧显示插件详情。窄窗口可通过筛选区旁的侧栏按钮打开详情。Finder 定位、路径复制、收藏、系列和分类编辑都可从详情执行。
-- 「全选结果」只选择当前可见项目。批量停用前仍需检查预览里的路径和数量。
+截图使用虚构插件。应用工具栏的「外观」可以切换浅色、深色或跟随系统。 [浅色截图](docs/plugin-library.png) · [深色截图](docs/plugin-library-dark.png) · [设计规格](https://github.com/simonli41/PluginShelf/blob/v0.4.7/docs/material-design.md)
 
 ## 快速开始
 
-1. 从本项目的本地构建目录或发布者提供的 Release 取得 `PluginShelf-universal.zip`，解压后打开 `PluginShelf.app`。也可以按下文从源码构建。
+1. [下载 v0.4.7 PKG](https://github.com/simonli41/PluginShelf/releases/download/v0.4.7/PluginShelf-0.4.7-universal.pkg)并打开安装器，完成后从「应用程序」启动 **PluginShelf**。PKG 未签名、未公证，macOS 可能拦截。可在[发布页](https://github.com/simonli41/PluginShelf/releases/tag/v0.4.7)核对 SHA-256，也可以按下文从源码构建。
 2. 首次打开会扫描当前用户和全机的标准插件目录。选择一行可看到路径与 Bundle ID，双击可在 Finder 中定位。第一次扫描只有读取操作。
 3. **只想试用新插件**时，先在「清单对比」点「记录当前清单」，再安装。完成后按 **⌘R**，回到「清单对比」查看增加、移除和变更的路径。
 4. **只想停用某个格式**时，在「插件库」选择格式并选中目标，点「预览停用…」。核对路径、数量与估算大小，然后点「移入恢复区」。
@@ -28,6 +26,29 @@ PluginShelf 帮你回答三个问题：这台 Mac 装了哪些插件？这个安
 ### 一个常见的实际操作
 
 假设某个合成器同时装了 AU、VST3 和 AAX，你用 Logic 编曲，又把 VST3 用在另一个宿主。搜合成器名称，先核对三条结果的位置，再把格式筛为 AAX，选中并预览。此操作只移动选中的 AAX 文件。以后要用 Pro Tools，直接从相应批次恢复。如果原位置已经安装了新版 AAX，恢复会保留两份文件的位置，并在旧版的记录上显示冲突。
+
+## 外观与键盘操作
+
+插件库、安装收据、恢复区、清单对比和应用内弹窗使用统一的字级和组件。浅色用冰青与琥珀，深色用墨蓝与暖橙。插件详情默认停靠在列表右侧，通过详情按钮显示或隐藏。按 **⌘F** 从任一页面回到插件搜索。
+
+<details>
+<summary>查看 0.4.1 至 0.4.7 界面更新</summary>
+
+0.4.1 修正了侧栏高亮叠层。选中背景和焦点由 macOS 绘制，图标随选中状态调整对比。
+
+0.4.2 为插件库和恢复区的全选按钮增加了「取消全选」。
+
+0.4.3 统一标题、正文、标签、表格与表单的字号和字距，并加深一档描边。应用优先使用本机的 Smartisan T 黑，苹方作为默认回退。 [字体与界面规格](https://github.com/simonli41/PluginShelf/blob/v0.4.7/docs/material-design.md)
+
+0.4.4 内置效果器和软件乐器的厂商别名库，支持通过插件的父文件夹识别厂商，并在插件详情显示识别来源。
+
+0.4.5 从色卡照片取色，设计浅色和深色两套配色。工具栏「外观」支持浅色、深色和跟随系统，并记住上次选择。侧栏各项统一字重，控件与卡片使用 1.5 pt 普通描边。App 图标采用原创的拉丝银色机架、琥珀波形和青色旋钮，按 macOS 标准尺寸分别绘制。 [外观与图标规格](https://github.com/simonli41/PluginShelf/blob/v0.4.7/docs/material-design.md)
+
+0.4.6 在最窄窗口也将插件详情停靠在列表右侧。详情栏随可用宽度收窄，列表可横向滚动到版本和日期列。
+
+0.4.7 为左侧导航、可选列表和格式筛选应用主题选中底色。浅色用琥珀和薄荷绿，深色用暖棕和墨绿。
+
+</details>
 
 ## 参考应用调查
 
@@ -80,9 +101,10 @@ PluginShelf 帮你回答三个问题：这台 Mac 装了哪些插件？这个安
 ## 分类、系列与检索
 
 - 插件库的厂商、类型、格式、安装范围与日期条件可以叠加。按名称、厂商、类型、系列、版本和日期排序。信息不足的条目可右键「编辑分类」。有可靠元数据的同厂商同名兄弟格式可以为未识别条目补充类型。
-- AU 类型和厂商来自 `AudioComponents`；VST3 读取包内可选的 `moduleinfo.json`，支持 JSON5、旧版目录和一个文件里多个音频类的情况。部分品牌可由明确的 Bundle ID 识别。对于缺失或互相冲突的资料，界面显示「未识别」，分类过程不会执行插件代码。[Apple Audio Components](https://developer.apple.com/documentation/audiotoolbox/audio-components) · [Steinberg VST3 moduleinfo](https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical%2BDocumentation/VST%2BModule%2BArchitecture/ModuleInfo-JSON.html)
+- AU 读取 `AudioComponents`，VST3 读取包内可选的 `moduleinfo.json`，支持 JSON5、旧版目录和一个文件里多个音频类的情况。厂商依次采用手动分类、插件声明、已知 Bundle ID，以及格式根目录内距离插件最近的可匹配父文件夹。没有匹配依据时显示「未识别」。详情中的「厂商来源」会显示对应来源，父目录匹配会带上实际的文件夹名。扫描只读，无需加载插件或联网。 [Apple Audio Components](https://developer.apple.com/documentation/audiotoolbox/audio-components) · [Steinberg VST3 moduleinfo](https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical%2BDocumentation/VST%2BModule%2BArchitecture/ModuleInfo-JSON.html)
+- 厂商库收录 450 多个品牌，包括混音效果、母带、吉他处理、合成器和采样音源。支持 `SSL`、`TDR`、`UADx`、`NI`、`AAS`、`bx` 等别名，也兼容 `Mäag Audio`、`Maag_Audio` 和 `ＡＡＳ Plug-Ins` 这类目录拼写。 [厂商数据](https://github.com/simonli41/PluginShelf/blob/v0.4.7/Sources/RackCore/VendorAliases.swift) · [Plugin Boutique 厂商目录](https://www.pluginboutique.com/manufacturers) · [Plugin Alliance 合作品牌](https://www.plugin-alliance.com/collections/all) · [Native Instruments NKS 合作厂商](https://www.native-instruments.com/pages/nks-partners)
 - 安装时间优先用匹配路径的安装收据日期。无有效收据时显示文件创建时间，界面会标明来源。复制、迁移和恢复备份可能保留创建时间，因此用「只显示有安装收据日期的插件」可以只看有收据依据的条目。
-- 在窗口工具栏可组合多个词，用引号保留短语，用减号排除条件。例如 `vendor:"Acustica Audio" format:vst3 -version:ZL`。字段还包括 `type`、`family`、`path`、`id` 及对应中文名称。可用 `date:2026-11-30` 查某天，或用 `after:` 与 `before:` 限定日期。可保存当前检索，并收藏或复制插件路径。
+- 在插件库搜索框可组合多个词，用引号保留短语，用减号排除条件。例如 `vendor:"Acustica Audio" format:vst3 -version:ZL`。`vendor:SSL`、`厂商:TDR` 也能按别名查到对应厂商。字段还包括 `type`、`family`、`path`、`id` 及对应中文名称。可用 `date:2026-11-30` 查某天，或用 `after:` 与 `before:` 限定日期。可保存当前检索，并收藏或复制插件路径。
 - 右键选「查看产品系列」即可查看同一组的完整路径、格式、真实版本号和命名变体。明确识别为 Acustica 的名称支持常见的数字发行版、ZL、EQ、COMP、PRE 和 STRIP，例如 `SAND4ZL` 与 `SAND 3 Comp`。不同条目始终各自保留，猜不准的名称可手动设置系列，多选后可一次归入同一系列。[Acustica ZL 说明](https://acusticaudio.freshdesk.com/support/solutions/articles/35000097959-what-is-a-zl-instance-for) · [Aquarius 用户指南](https://acusticaudio.freshdesk.com/support/solutions/articles/35000185197-aquarius-desktop-application-online-user-guide)
 
 ## 整理宿主的插件文件夹
@@ -93,7 +115,7 @@ PluginShelf 帮你回答三个问题：这台 Mac 装了哪些插件？这个安
 
 ## 插件损坏后的排查研究
 
-[插件故障诊断与工程恢复计划](docs/plugin-recovery-plan.md) 记录了架构、代码签名、宿主扫描、授权、供应商资源和项目迁移的诊断顺序。计划中的诊断与恢复助手尚未实施。
+[插件故障诊断与工程恢复计划](https://github.com/simonli41/PluginShelf/blob/v0.4.7/docs/plugin-recovery-plan.md) 记录了架构、代码签名、宿主扫描、授权、供应商资源和项目迁移的诊断顺序。计划中的诊断与恢复助手尚未实施。
 
 ## 收据模式怎样决定哪些文件可以移动
 
@@ -154,9 +176,11 @@ PluginShelf 帮你回答三个问题：这台 Mac 装了哪些插件？这个安
 
 ## 从源码构建
 
-需要 macOS、支持 Swift Testing 的 Swift 工具链（本地使用 Swift 6.1.2），以及 macOS 15 或更新的 SDK。可以使用 Xcode，也可以使用含相应 SDK 的 Command Line Tools。工程使用 Swift Package Manager，构建脚本还使用系统的 `lipo`、`iconutil`、`codesign` 和 `ditto`。请在仓库根目录运行命令。
+需要 macOS、支持 Swift Testing 的 Swift 工具链（本地使用 Swift 6.1.2），以及 macOS 15 或更新的 SDK。可以使用 Xcode，也可以使用含相应 SDK 的 Command Line Tools。工程使用 Swift Package Manager，构建脚本还使用系统的 `lipo`、`iconutil`、`codesign` 和 `ditto`。下面以 v0.4.7 标签构建。
 
 ```sh
+git clone --branch v0.4.7 https://github.com/simonli41/PluginShelf.git
+cd PluginShelf
 swift --version
 xcrun --show-sdk-version
 swift test --disable-xctest
@@ -173,7 +197,11 @@ dist/PluginShelf-universal.zip
 
 调试界面可运行 `swift run PluginShelf`。测试 Finder 自动化、签名或系统启动行为时，应当打开打包后的 App。
 
-### 核验拿到的发布包
+### 校验安装包与本地构建
+
+在 PKG 所在目录运行 `shasum -a 256 PluginShelf-0.4.7-universal.pkg`，并与发布页中的 SHA-256 比对。 [v0.4.7 发布页](https://github.com/simonli41/PluginShelf/releases/tag/v0.4.7)
+
+下面的命令用于核验按上文构建的 App 和 ZIP。
 
 ```sh
 app="dist/PluginShelf.app"
@@ -192,12 +220,12 @@ shasum -a 256 dist/PluginShelf-universal.zip
 | --- | --- | --- |
 | macOS 15.5，build 24F74，Apple Silicon | Swift 6.1.2、SDK 15.5，Debug 和 Release 构建，Launch Services 启动并确认可见主窗口，隔离目录工作流测试，本机只读清单和收据抽查 | 写入测试使用自建临时插件。没有用参考 App 卸载生产插件。 |
 | Intel 架构 | 从最终 ZIP 解出后，x86_64 切片经 Rosetta 在 macOS 15.5 上成功完成只读扫描，arm64 原生运行返回相同计数；两切片最低部署版本均为 15.0 | Intel 硬件验收应记录对应机型与系统版本。 |
-| macOS 27.0.1，build 26A434，Apple Silicon | GitHub Actions 的系统版本断言、源码构建、测试及同一通用二进制的启动与扫描检查均已通过 | 27 上的图形外观和管理员弹窗仍需交互验收。[运行记录](https://github.com/simonli41/PluginShelf/actions/runs/46352454508) |
+| macOS 27.0.1，build 26A434，Apple Silicon | 此前版本通过 GitHub Actions 的系统版本断言、源码构建、测试和通用二进制的扫描检查 | Material 版的图形外观、显示边框与管理员弹窗待交互验收。 [历史运行记录](https://github.com/simonli41/PluginShelf/actions/runs/46352454508) |
 | 管理员交互 | 应用内提供 Finder 协助移动与独立的收据移除确认，地址和包 ID 以进程参数传递 | 本地测试没有对真实管理员目录执行写入，也没有实际遗忘用户的收据。权限弹窗、用户取消及恢复建议在一次性测试环境人工验收。 |
 
 Apple 已发布 macOS 27 Golden Gate SDK 及系统变更说明。兼容性记录应同时注明构建 SDK、最低部署目标和实际运行的系统版本。[Apple macOS 27 Release Notes](https://developer.apple.com/documentation/macos-release-notes/macos-27-release-notes)
 
-工作流位于 [macOS 兼容性检查](.github/workflows/macos.yml)。macOS 27 作业还会用 Xcode 官方 macOS 27 SDK 生成独立 arm64 App，并通过 Mach-O 的 SDK 版本字段核实链接结果。界面采用标准 SwiftUI 侧栏、窗口工具栏和原生搜索，随运行系统采用相应外观。[Apple Liquid Glass 指南](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)构建任务在 macOS 15 打包并上传 ZIP，两个验证任务各自解出**同一份 ZIP**，核验签名并运行只读扫描。同时，它们各自在本机运行源码测试及 Release 构建。27 使用 GitHub 提供的 `xcode-27` 标签，并显式断言 `sw_vers` 返回的主版本为 27；镜像标签变更或宿主不符会在日志中暴露。应以实际绿色运行记录更新上表。[GitHub 托管运行器标签](https://github.com/actions/runner-images/blob/main/README.md)
+构建任务在 macOS 15 打包并上传 ZIP，两个验证任务各自解出同一份 ZIP，核验签名并运行只读扫描。27 作业使用 `xcode-27` 标签，会断言实际系统版本，再使用 Apple SDK 生成 arm64 App，检查 Mach-O 记录的 SDK 版本。应用的侧栏、窗口工具栏和系统菜单使用原生组件。 [macOS 兼容性工作流](https://github.com/simonli41/PluginShelf/blob/v0.4.7/.github/workflows/macos.yml) · [Apple Liquid Glass 指南](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)
 
 ### 测试复现
 
@@ -208,14 +236,14 @@ Apple 已发布 macOS 27 Golden Gate SDK 及系统变更说明。兼容性记录
 swift test --disable-xctest
 
 # 完整本地核验，包含可选的真实系统集成
-PLUGIN_SHELF_LIVE_READ=1 PLUGIN_SHELF_TEST_TRASH=1 swift test --disable-xctest
+PLUGIN_SHELF_LIVE_READ=1 PLUGIN_SHELF_TEST_TRASH=1 swift test --disable-xctest --no-parallel
 
 # 用虚构的插件清单重新渲染 README 配图
 PLUGIN_SHELF_SCREENSHOT="$PWD/docs/plugin-library.png" \
   swift test --disable-xctest --filter libraryPreviewStageRestoreThroughModel
 ```
 
-本地完整运行通过 19 项测试。覆盖六种格式、双安装范围、厂商子目录、避免重复扫描包内插件、含空格路径、拒绝越界、源文件变化、符号链接、共享子文件、精确偏好与空目录、真实废纸篓、恢复冲突、中断记录重建、损坏批次隔离、安装复制、快照差异、收据清理前置检查，以及界面模型的检索、预览、停用、恢复整条路径。新版测试还覆盖 AU/VST3 分类、Acustica 命名变体与 JSON5 元数据、旧版清单兼容、目录整理、冲突处理和撤销。真实安装数据库的检查只记录汇总，并抽查候选插件与系统收据拥有者的一致性。
+本地完整串行运行通过 20 项测试。覆盖六种格式、双安装范围、厂商子目录、避免重复扫描包内插件、含空格路径、拒绝越界、源文件变化、符号链接、共享子文件、精确偏好与空目录、真实废纸篓、恢复冲突、中断记录重建、损坏批次隔离、安装复制、快照差异、收据清理前置检查，以及界面模型的检索、预览、停用、恢复整条路径。测试也覆盖 AU/VST3 分类、Acustica 命名变体和 JSON5 元数据、旧版清单兼容、目录整理、冲突处理、撤销和字体回退。真实安装数据库的检查只记录汇总，并抽查候选插件与系统收据拥有者的一致性。
 
 手工验收可以从一个临时用户账户开始。先记录基准，在用户 VST3 目录放入测试插件，刷新并核对新增；停用后重新打开宿主，恢复后再次扫描。再让旧版停用、安装同名新版，核对恢复冲突是否保留两份文件。对于需要管理员身份的目录，应同时试一次取消授权和一次在测试目录内授权。发布验收记录可附上系统构建号、芯片、SDK、签名类型、测试输出及宿主名称。
 
@@ -237,17 +265,19 @@ PLUGIN_SHELF_SCREENSHOT="$PWD/docs/plugin-library.png" \
 
 ## 仓库结构与发布
 
+以下路径指向 v0.4.7。
+
 | 路径 | 职责 |
 | --- | --- |
-| [Package.swift](Package.swift) | 平台版本、应用、核心库和测试目标 |
-| [Sources/PluginShelf](Sources/PluginShelf) | SwiftUI 原生窗口、中文界面、筛选、多选、任务状态和异步交互 |
-| [Sources/RackCore/Library.swift](Sources/RackCore/Library.swift) | 格式、路径边界、目录扫描、基本元数据、快照比较和本地安装 |
-| [Sources/RackCore/Receipts.swift](Sources/RackCore/Receipts.swift) | 收据发现、路径组合、可选项和默认保留规则 |
-| [Sources/RackCore/ReceiptRemoval.swift](Sources/RackCore/ReceiptRemoval.swift) | 移除收据前的剩余文件及恢复区核查、独立管理员请求 |
-| [Sources/RackCore/Preview.swift](Sources/RackCore/Preview.swift) | 预览根项归属、逻辑大小和跳过原因 |
-| [Sources/RackCore/Vault.swift](Sources/RackCore/Vault.swift) | 批次锁、逐项日志、暂存、恢复、废纸篓和中断恢复 |
-| [Tests](Tests) | 隔离文件系统测试、界面模型工作流和可选系统集成 |
-| [Resources](Resources) · [scripts](scripts) | App 元数据、Apple Events 权限说明、图标源和打包脚本 |
+| [Package.swift](https://github.com/simonli41/PluginShelf/blob/v0.4.7/Package.swift) | 平台版本、应用、核心库和测试目标 |
+| [Sources/PluginShelf](https://github.com/simonli41/PluginShelf/tree/v0.4.7/Sources/PluginShelf) | SwiftUI 原生窗口、中文界面、筛选、多选、任务状态和异步交互 |
+| [Sources/RackCore/Library.swift](https://github.com/simonli41/PluginShelf/blob/v0.4.7/Sources/RackCore/Library.swift) | 格式、路径边界、目录扫描、基本元数据、快照比较和本地安装 |
+| [Sources/RackCore/Receipts.swift](https://github.com/simonli41/PluginShelf/blob/v0.4.7/Sources/RackCore/Receipts.swift) | 收据发现、路径组合、可选项和默认保留规则 |
+| [Sources/RackCore/ReceiptRemoval.swift](https://github.com/simonli41/PluginShelf/blob/v0.4.7/Sources/RackCore/ReceiptRemoval.swift) | 移除收据前的剩余文件及恢复区核查、独立管理员请求 |
+| [Sources/RackCore/Preview.swift](https://github.com/simonli41/PluginShelf/blob/v0.4.7/Sources/RackCore/Preview.swift) | 预览根项归属、逻辑大小和跳过原因 |
+| [Sources/RackCore/Vault.swift](https://github.com/simonli41/PluginShelf/blob/v0.4.7/Sources/RackCore/Vault.swift) | 批次锁、逐项日志、暂存、恢复、废纸篓和中断恢复 |
+| [Tests](https://github.com/simonli41/PluginShelf/tree/v0.4.7/Tests) | 隔离文件系统测试、界面模型工作流和可选系统集成 |
+| [Resources](https://github.com/simonli41/PluginShelf/tree/v0.4.7/Resources) · [scripts](https://github.com/simonli41/PluginShelf/tree/v0.4.7/scripts) | App 元数据、Apple Events 权限说明、图标源和打包脚本 |
 
 上传源码时包含上述文件、`.github`、`.gitignore`、`docs` 和本 README。构建缓存、私人清单、真实插件、恢复区以及原版 App 都不属于发布内容。仓库所有者可在公开发布时选择本项目源码的许可证。
 
