@@ -1,0 +1,238 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+import RackCore
+
+enum Page: String, CaseIterable {
+    case library = "插件库", receipts = "安装收据", vault = "恢复区", snapshots = "清单对比"
+    var symbol: String {
+        switch self { case .library: return "slider.vertical.3"; case .receipts: return "doc.text.magnifyingglass"
+        case .vault: return "archivebox"; case .snapshots: return "square.stack.3d.up" }
+    }
+}
+struct Plan: Identifiable {
+    let id = UUID()
+    let preview: RackCore.Preview
+    var items: [Candidate] { preview.ready }
+    let receipt: Bool
+}
+
+@MainActor
+final class Model: ObservableObject {
+    let layout: RackCore.Layout
+    @Published var page = Page.library
+    @Published var inventory = Inventory()
+    @Published var history: [Batch] = []
+    @Published var historyWarnings: [String] = []
+    var warnings: [String] { inventory.warnings + historyWarnings + receiptWarnings }
+    @Published var receipts: [Receipt] = []
+    @Published var receiptReady = false
+    @Published var forgetConfirm: Receipt?
+    @Published var selectedPackage: String?
+    @Published var details = PackageDetails()
+    @Published var packageSelection = Set<String>()
+    @Published var selected = Set<String>()
+    @Published var query = ""
+    @Published var format: Format?
+    @Published var scope = "全部位置"
+    @Published var plan: Plan?
+    @Published var message: String?
+    @Published var busy: String?
+    @Published var scanningReceipts = false
+    @Published var receiptProgress = ""
+    @Published var receiptWarnings: [String] = []
+    @Published var baseline: Snapshot?
+    @Published var filters: Set<String> = []
+    @Published var ignored = Set<String>()
+    @Published var inventoryReady = false
+    private var receiptTask: Task<Void, Never>?
+    private var detailsTask: Task<Void, Never>?
+    private var operationID = UUID()
+    private var activeTask: Task<Void, Never>?
+    private let defaults: UserDefaults
+    init(layout: RackCore.Layout = Layout(), defaults: UserDefaults = .standard) {
+        self.layout = layout; self.defaults = defaults
+        filters = Set(defaults.stringArray(forKey: "protectedPaths") ?? [])
+        ignored = Set(defaults.stringArray(forKey: "ignoredReceipts") ?? [])
+    }
+    func ignore(_ id: String, value: Bool) {
+        if value { ignored.insert(id); if selectedPackage == id { selectedPackage = nil } }
+        else { ignored.remove(id) }
+        defaults.set(Array(ignored).sorted(), forKey: "ignoredReceipts")
+    }
+    func chooseProtection() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = true; panel.allowsMultipleSelection = true
+        panel.prompt = "保护所选路径"
+        if panel.runModal() == .OK { protect(panel.urls.map(\.path), add: true) }
+    }
+    var visible: [Plugin] {
+        inventory.plugins.filter { item in
+            (format == nil || format == item.format) && (scope == "全部位置" || item.scope == scope) &&
+            (query.isEmpty || [item.name, item.path, item.bundleID].contains { $0.localizedCaseInsensitiveContains(query) })
+        }
+    }
+    var chosen: [Plugin] { visible.filter { selected.contains($0.path) } }
+    var differences: [String] { baseline.map { Snapshot(inventory.plugins).changes(from: $0) } ?? [] }
+    func protect(_ paths: [String], add: Bool) {
+        if add { filters.formUnion(paths) } else { filters.subtract(paths) }
+        defaults.set(Array(filters).sorted(), forKey: "protectedPaths")
+    }
+    func locked(_ path: String) -> Bool {
+        filters.contains { $0 == "/" || path == $0 || path.hasPrefix($0 + "/") || $0.hasPrefix(path + "/") }
+    }
+    func start() {
+        let url = layout.store.appendingPathComponent("baseline.json")
+        if FileManager.default.fileExists(atPath: url.path) {
+            do { baseline = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url)) }
+            catch { message = "基准清单读取失败：" + error.localizedDescription }
+        }
+        refresh()
+    }
+    func refresh() {
+        guard busy == nil else { return }
+        receiptTask?.cancel(); receiptTask = nil; scanningReceipts = false
+        detailsTask?.cancel(); selectedPackage = nil; details = PackageDetails(); packageSelection = []
+        receipts = []; receiptReady = false; receiptWarnings = []
+        run("正在扫描插件目录") { [layout] in
+            let inventory = await Task.detached { scan(layout) }.value
+            self.inventory = inventory; self.inventoryReady = true
+            self.selected.formIntersection(inventory.plugins.map(\.id))
+            (self.history, self.historyWarnings) = try await Task.detached { try Vault(layout).readHistory() }.value
+            if self.page == .receipts { self.loadReceipts() }
+        }
+    }
+    func loadReceipts() {
+        guard !receiptReady && !scanningReceipts else { return }
+        scanningReceipts = true; receiptProgress = "准备读取安装收据"
+        let layout = self.layout
+        receiptTask = Task {
+            let worker = Task.detached {
+                try Receipts().discover(layout) { done, total in
+                    Task { @MainActor in self.receiptProgress = "已检查 \(done) / \(total) 张收据" }
+                }
+            }
+            do {
+                let (rows, warnings) = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                try Task.checkCancellation()
+                receipts = rows; receiptWarnings = warnings; receiptReady = true
+            } catch { if Task.isCancelled { return }; message = error.localizedDescription }
+            scanningReceipts = false
+        }
+    }
+    func showPackage(_ id: String?) {
+        detailsTask?.cancel(); details = PackageDetails(); packageSelection = []
+        guard let receipt = receipts.first(where: { $0.id == id }) else { return }
+        let layout = self.layout
+        detailsTask = Task {
+            do {
+                let detail = try await Task.detached { try Receipts().details(receipt, layout: layout) }.value
+                try Task.checkCancellation()
+                details = detail; packageSelection = Set(detail.candidates.filter { $0.role == .plugin && !locked($0.path) }.map(\.id))
+            } catch { if !Task.isCancelled { message = error.localizedDescription } }
+        }
+    }
+    func previewLibrary() {
+        do {
+            let items = try chosen.filter { !locked($0.path) }.map { try Candidate($0.path) }
+            makePlan(items, receipt: false)
+        } catch { message = "预览失败，请刷新插件库。\n" + error.localizedDescription }
+    }
+    func prepareForget() {
+        guard let receipt = receipts.first(where: { $0.id == selectedPackage }) else { return }
+        run("正在核查剩余安装文件") { [layout] in
+            try await Task.detached { try Receipts().checkForget(receipt, layout: layout) }.value
+            self.forgetConfirm = receipt
+        }
+    }
+    func forget(_ receipt: Receipt) {
+        forgetConfirm = nil
+        run("正在请求移除安装收据") { [layout] in
+            try await Task.detached { try Receipts().forget(receipt, layout: layout) }.value
+            self.busy = nil; self.refresh()
+        }
+    }
+    func previewPackage() {
+        let items = details.candidates.filter { packageSelection.contains($0.path) && !locked($0.path) }
+        makePlan(items, receipt: true)
+    }
+    private func makePlan(_ items: [Candidate], receipt: Bool) {
+        guard !items.isEmpty else { return }
+        run("正在核对预览与大小") {
+            let worker = Task.detached { try preview(items) }
+            let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+            self.plan = Plan(preview: result, receipt: receipt)
+        }
+    }
+    func stage(_ plan: Plan, finder: Bool, trashAfter: Bool = false) {
+        self.plan = nil
+        let items = plan.items.filter { !locked($0.path) }
+        run("正在暂存选中项目") { [layout] in
+            let worker = Task.detached {
+                try Vault(layout).stage(items, finder: finder, progress: { path in
+                    Task { @MainActor in self.busy = "正在核对或移动  " + URL(fileURLWithPath: path).lastPathComponent }
+                })
+            }
+            var batch = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+            let staged = Set(batch.entries.filter { $0.state == .stored }.map(\.id))
+            if trashAfter && !Task.isCancelled && !staged.isEmpty {
+                self.busy = "正在移至废纸篓"
+                let id = batch.id
+                batch = try await Task.detached { try Vault(layout).finish(id, entries: staged, trash: true) }.value
+            }
+            self.scanAfterOperation(batch)
+        }
+    }
+    func finish(_ batch: Batch, ids: Set<UUID>, trash: Bool, finder: Bool) {
+        run(trash ? "正在移至废纸篓" : "正在恢复原始路径") { [layout] in
+            let result = try await Task.detached { try Vault(layout).finish(batch.id, entries: ids, trash: trash, finder: finder) }.value
+            self.scanAfterOperation(result)
+        }
+    }
+    private func scanAfterOperation(_ batch: Batch) {
+        let issues = batch.entries.filter { !$0.note.isEmpty }
+        if !issues.isEmpty { message = "有 \(issues.count) 项需要核查。\n" + issues.prefix(3).map { $0.original + "\n" + $0.note }.joined(separator: "\n\n") }
+        page = .vault
+        busy = nil; refresh()
+    }
+    func record() {
+        guard inventoryReady else { return }
+        let snap = Snapshot(inventory.plugins)
+        do {
+            try FileManager.default.createDirectory(at: layout.store, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try JSONEncoder().encode(snap).write(to: layout.store.appendingPathComponent("baseline.json"), options: .atomic)
+            baseline = snap
+        } catch { message = error.localizedDescription }
+    }
+    func export() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = "PluginShelf-inventory.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]; encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode(Snapshot(inventory.plugins)).write(to: url, options: .atomic)
+        } catch { message = error.localizedDescription }
+    }
+    func reveal(_ paths: [String]) { NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) }) }
+    func install() {
+        let panel = NSOpenPanel()
+        panel.title = "选择要复制到当前用户插件目录的插件"
+        panel.treatsFilePackagesAsDirectories = false; panel.canChooseDirectories = true; panel.canChooseFiles = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        run("正在安装 " + url.lastPathComponent) { [layout] in
+            _ = try await Task.detached { try installLocal(url, layout: layout) }.value
+            self.busy = nil; self.refresh()
+        }
+    }
+    func cancelWork() { activeTask?.cancel() }
+    private func run(_ title: String, _ work: @escaping () async throws -> Void) {
+        guard busy == nil else { return }
+        let id = UUID()
+        operationID = id
+        busy = title
+        activeTask = Task {
+            do { try await work() } catch { message = error.localizedDescription }
+            if operationID == id { busy = nil }
+        }
+    }
+}

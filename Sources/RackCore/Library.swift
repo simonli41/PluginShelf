@@ -1,0 +1,200 @@
+import Foundation
+import Darwin
+
+public struct ShelfError: LocalizedError {
+    public let errorDescription: String?
+    public init(_ message: String) { errorDescription = message }
+}
+
+public enum Format: String, CaseIterable, Codable, Sendable {
+    case au = "AU", vst2 = "VST2", vst3 = "VST3", aax = "AAX", clap = "CLAP", rtas = "RTAS"
+    public var suffix: String {
+        switch self {
+        case .au: return "component"
+        case .aax: return "aaxplugin"
+        case .rtas: return "dpm"
+        default: return self == .vst2 ? "vst" : rawValue.lowercased()
+        }
+    }
+    var directory: String {
+        switch self {
+        case .au: return "Audio/Plug-Ins/Components"
+        case .vst2: return "Audio/Plug-Ins/VST"
+        case .vst3: return "Audio/Plug-Ins/VST3"
+        case .clap: return "Audio/Plug-Ins/CLAP"
+        case .aax: return "Application Support/Avid/Audio/Plug-Ins"
+        case .rtas: return "Application Support/Digidesign/Plug-Ins"
+        }
+    }
+}
+
+public struct Identity: Codable, Equatable, Sendable {
+    let device: Int32
+    let inode: UInt64
+    let seconds: Int
+    let nanos: Int
+    let mode: UInt16
+    static func read(_ path: String) throws -> Self {
+        var s = stat()
+        guard lstat(path, &s) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return Self(device: s.st_dev, inode: s.st_ino, seconds: s.st_mtimespec.tv_sec,
+                    nanos: s.st_mtimespec.tv_nsec, mode: s.st_mode)
+    }
+    var isLink: Bool { mode & S_IFMT == S_IFLNK }
+    var isDirectory: Bool { mode & S_IFMT == S_IFDIR }
+    var isFile: Bool { mode & S_IFMT == S_IFREG }
+    func sameObject(_ other: Self) -> Bool { device == other.device && inode == other.inode }
+}
+
+public struct Plugin: Identifiable, Codable, Hashable, Sendable {
+    public var id: String { path }
+    public let path: String
+    public let name: String
+    public let format: Format
+    public let scope: String
+    public let version: String
+    public let bundleID: String
+    public let modified: Date
+    public let link: Bool
+}
+
+public struct Layout: Sendable {
+    public let libraries: [URL]
+    public let applications: URL
+    public let store: URL
+    public init(user: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library"),
+                system: URL = URL(fileURLWithPath: "/Library"),
+                applications: URL = URL(fileURLWithPath: "/Applications"), store: URL? = nil) {
+        self.libraries = [user, system]
+        self.applications = applications
+        self.store = store ?? libraries[0].appendingPathComponent("Application Support/PluginShelf")
+    }
+    public func root(_ format: Format, user: Bool) -> URL {
+        libraries[user ? 0 : 1].appendingPathComponent(format.directory)
+    }
+    func format(at path: String) -> Format? {
+        Format.allCases.first { format in
+            path.lowercased().hasSuffix("." + format.suffix) && libraries.contains {
+                below(path, $0.appendingPathComponent(format.directory).path)
+            }
+        }
+    }
+    func supportFile(_ path: String) -> Bool {
+        let protected = Format.allCases.flatMap { [root($0, user: true).path, root($0, user: false).path] }
+        guard !protected.contains(where: { $0 == path || below($0, path) }) else { return false }
+        return libraries.contains { lib in
+            ["Audio/Presets", "Audio/Impulse Responses", "Audio/Sounds", "Application Support", "Preferences", "Documentation"].contains {
+                below(path, lib.appendingPathComponent($0).path)
+            }
+        } && !below(path, store.path) && path != store.path
+    }
+    func standalone(_ path: String) -> Bool {
+        below(path, applications.path) && path.lowercased().hasSuffix(".app")
+    }
+}
+
+func below(_ path: String, _ directory: String) -> Bool { path.hasPrefix(directory + "/") }
+
+func plainAncestors(_ url: URL) throws {
+    var parent = url.deletingLastPathComponent()
+    while parent.path != "/" && !parent.path.isEmpty {
+        if let node = try? Identity.read(parent.path), node.isLink {
+            throw ShelfError("上级目录是符号链接：" + parent.path)
+        }
+        parent.deleteLastPathComponent()
+    }
+}
+
+public struct Inventory: Sendable {
+    public var plugins: [Plugin] = []
+    public var warnings: [String] = []
+    public init() {}
+}
+
+public func scan(_ layout: Layout) -> Inventory {
+    var result = Inventory()
+    let fm = FileManager.default
+    for user in [true, false] {
+        for format in Format.allCases {
+            let root = layout.root(format, user: user)
+            do {
+                try plainAncestors(root)
+                let identity = try Identity.read(root.path)
+                guard identity.isDirectory else { throw ShelfError("目录不是普通文件夹：" + root.path) }
+            } catch let e as POSIXError where e.code == .ENOENT { continue }
+            catch { result.warnings.append(root.path + " · " + error.localizedDescription); continue }
+            guard let walker = fm.enumerator(at: root, includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles], errorHandler: { url, error in
+                    result.warnings.append(url.path + " · " + error.localizedDescription); return true
+                }) else { result.warnings.append("未能读取 " + root.path); continue }
+            for case let url as URL in walker {
+                guard let node = try? Identity.read(url.path) else { continue }
+                let ext = url.pathExtension.lowercased()
+                guard ext == format.suffix else {
+                    if node.isLink || ["app", "bundle", "framework"].contains(ext) { walker.skipDescendants() }
+                    continue
+                }
+                walker.skipDescendants()
+                guard node.isDirectory || node.isFile || node.isLink else { continue }
+                var info: [String: Any] = [:]
+                if node.isDirectory {
+                    info = plist(url.appendingPathComponent("Contents/Info.plist")) ?? [:]
+                }
+                result.plugins.append(Plugin(path: url.path, name: url.deletingPathExtension().lastPathComponent,
+                    format: format, scope: user ? "当前用户" : "全机",
+                    version: (info["CFBundleShortVersionString"] ?? info["CFBundleVersion"]) as? String ?? "—",
+                    bundleID: info["CFBundleIdentifier"] as? String ?? "",
+                    modified: Date(timeIntervalSince1970: Double(node.seconds) + Double(node.nanos) / 1e9), link: node.isLink))
+            }
+        }
+    }
+    result.plugins.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending ||
+        ($0.name == $1.name && $0.path < $1.path) }
+    return result
+}
+
+func plist(_ url: URL) -> [String: Any]? {
+    guard (try? plainAncestors(url)) != nil, let node = try? Identity.read(url.path), node.isFile,
+          let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
+          size.intValue <= 4 * 1024 * 1024, let data = try? Data(contentsOf: url) else { return nil }
+    return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+}
+
+public struct Snapshot: Codable, Sendable {
+    public let date: Date
+    public let plugins: [Plugin]
+    public init(_ plugins: [Plugin]) { date = Date(); self.plugins = plugins }
+    public func changes(from old: Snapshot) -> [String] {
+        let before = Dictionary(uniqueKeysWithValues: old.plugins.map { ($0.path, $0) })
+        let after = Dictionary(uniqueKeysWithValues: plugins.map { ($0.path, $0) })
+        return Set(before.keys).union(after.keys).sorted().compactMap { path in
+            switch (before[path], after[path]) {
+            case (nil, .some): return "＋ 新增  " + path
+            case (.some, nil): return "− 移除  " + path
+            case let (a?, b?) where a != b: return "≈ 变更  " + path + "  (" + a.version + " → " + b.version + ")"
+            default: return nil
+            }
+        }
+    }
+}
+
+public func installLocal(_ source: URL, layout: Layout) throws -> URL {
+    let fm = FileManager.default
+    guard let format = Format.allCases.first(where: { $0.suffix == source.pathExtension.lowercased() }),
+          try Identity.read(source.path).isDirectory,
+          let info = plist(source.appendingPathComponent("Contents/Info.plist")),
+          let exe = info["CFBundleExecutable"] as? String, !exe.isEmpty, !exe.contains("/"),
+          fm.isExecutableFile(atPath: source.appendingPathComponent("Contents/MacOS").appendingPathComponent(exe).path)
+    else { throw ShelfError("请选择带有 Info.plist 和可执行文件的独立插件包") }
+    let root = layout.root(format, user: true)
+    let dest = root.appendingPathComponent(source.lastPathComponent)
+    try plainAncestors(dest)
+    let canonical = source.resolvingSymlinksInPath().standardizedFileURL.path
+    guard !below(root.path, canonical), root.path != canonical else { throw ShelfError("来源目录包含安装目标") }
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    let temp = root.appendingPathComponent(".pluginshelf-" + UUID().uuidString)
+    defer { try? fm.removeItem(at: temp) }
+    try fm.copyItem(at: source, to: temp)
+    guard renamex_np(temp.path, dest.path, UInt32(RENAME_EXCL)) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    return dest
+}
