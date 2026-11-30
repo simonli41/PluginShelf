@@ -44,7 +44,7 @@ struct MainView: View {
     @State private var warnings = false
     @State private var rules = false
     @State private var trashAfter = false
-    @AppStorage("shelfAppearance") private var appearance = ShelfAppearance.studio
+    @AppStorage("shelfAppearance") private var appearance = ShelfAppearance.light
     @Environment(\.colorScheme) private var systemScheme
 
     private var palette: ShelfPalette { ShelfPalette(appearance.scheme ?? systemScheme) }
@@ -53,19 +53,20 @@ struct MainView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     ShelfMark()
-                    Text("PluginShelf").font(.system(size: 18, weight: .semibold)).tracking(-0.5)
+                    Text("PluginShelf").font(.system(size: 19, weight: .semibold, design: .serif)).tracking(-0.25)
+                        .foregroundStyle(palette.walnutInk)
                 }.padding(.horizontal, 17).padding(.top, 18).padding(.bottom, 7)
                 List(selection: $m.page) {
                     ForEach(Page.allCases, id: \.self) { page in
                         Label {
-                            Text(page.rawValue)
+                            Text(page.rawValue).foregroundStyle(m.page == page && !palette.dark ? palette.ink : palette.walnutInk)
                         } icon: {
                             Image(systemName: page.symbol)
-                                .foregroundStyle(m.page == page ? palette.accent : palette.muted)
+                                .foregroundStyle(m.page == page ? (palette.dark ? palette.walnutInk : palette.accent) : palette.walnutMuted)
                         }.font(.system(size: 13, weight: m.page == page ? .semibold : .regular))
                             .padding(.vertical, 3).tag(page)
                     }
-                }.listStyle(.sidebar)
+                }.listStyle(.sidebar).scrollContentBackground(.hidden).tint(palette.walnutMuted)
                 if let busy = m.busy {
                     HStack(alignment: .top, spacing: 7) {
                         ProgressView().controlSize(.small)
@@ -75,7 +76,7 @@ struct MainView: View {
                         Button("停止后续项目") { m.cancelWork() }.padding(.horizontal, 16)
                     }
                 }
-                Divider().padding(.horizontal, 13)
+                Rectangle().fill(palette.walnutMuted.opacity(0.35)).frame(height: 1).padding(.horizontal, 13)
                 VStack(alignment: .leading, spacing: 9) {
                     Button { rules = true } label: { Label("保护与忽略规则", systemImage: "lock.shield") }
                         .buttonStyle(.plain)
@@ -84,13 +85,16 @@ struct MainView: View {
                         .help("普通移动被拒时，让 Finder 请求系统授权。仅在此次打开期间生效。")
                     Menu {
                         Picker("外观", selection: $appearance) {
-                            ForEach(ShelfAppearance.allCases) { style in Text(style.rawValue).tag(style) }
+                            ForEach(ShelfAppearance.allCases) { style in Text(style.title).tag(style) }
                         }
-                    } label: { Label(appearance.rawValue, systemImage: "circle.lefthalf.filled") }
+                    } label: { Label(appearance.title, systemImage: "circle.lefthalf.filled") }
                     .menuStyle(.borderlessButton).fixedSize()
                     .accessibilityLabel("外观")
-                }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 14)
-            }.navigationSplitViewColumnWidth(min: 162, ideal: 182, max: 230)
+                }.font(.system(size: 11)).foregroundStyle(palette.walnutMuted).tint(palette.walnutMuted)
+                    .padding(.horizontal, 16).padding(.bottom, 14)
+            }.foregroundStyle(palette.walnutInk)
+                .background { ShelfWalnut() }
+                .navigationSplitViewColumnWidth(min: 162, ideal: 182, max: 230)
         } detail: {
             VStack(alignment: .leading, spacing: 0) {
                 if m.page != .library {
@@ -137,7 +141,7 @@ struct MainView: View {
                 }.pickerStyle(.segmented)
                 Text(trashAfter ? "成功暂存的项目将直接交给 Finder 废纸篓。清空后才能释放磁盘空间。" : "暂存占用原有磁盘空间。需要释放空间时，可在恢复区移至废纸篓。").font(.caption).foregroundStyle(.secondary)
                 HStack { Spacer(); Button("取消") { m.plan = nil }.keyboardShortcut(.cancelAction)
-                    Button(trashAfter ? "确认卸载到废纸篓" : "移入恢复区") { m.stage(plan, finder: finder, trashAfter: trashAfter) }.disabled(plan.items.isEmpty).buttonStyle(ShelfActionStyle()) }
+                    Button(trashAfter ? "确认卸载到废纸篓" : "移入恢复区") { m.stage(plan, finder: finder, trashAfter: trashAfter) }.disabled(plan.items.isEmpty).buttonStyle(ShelfKeyStyle(prominent: true)) }
             }.padding(24).frame(width: 600, height: 430).onAppear { trashAfter = false }
         }
         .sheet(item: $m.organizePlan) { plan in OrganizationSheet(plan: plan).environmentObject(m) }
@@ -194,7 +198,7 @@ struct ReceiptView: View {
                             Button("文件明细") { report = true }
                             Button("核查并移除收据…") { m.prepareForget() }
                         }; Spacer()
-                            Button("预览 \(m.packageSelection.count) 项…") { m.previewPackage() }.disabled(m.packageSelection.isEmpty).buttonStyle(ShelfActionStyle()) }
+                            Button("预览 \(m.packageSelection.count) 项…") { m.previewPackage() }.disabled(m.packageSelection.isEmpty).buttonStyle(ShelfKeyStyle(prominent: true)) }
                     } else { ContentUnavailableView("选择一张安装收据", systemImage: "doc.text") }
                 }.padding(12).frame(minWidth: 290, maxWidth: .infinity, maxHeight: .infinity)
             }.onChange(of: m.selectedPackage) { _, id in m.showPackage(id) }
@@ -244,7 +248,7 @@ struct HistoryView: View {
                     Spacer()
                     Button("移至废纸篓…", role: .destructive) { confirm = true }.disabled(stored(batch).isEmpty)
                     Button("恢复原位") { m.finish(batch, ids: restorable(batch), trash: false, finder: finder) }
-                        .buttonStyle(ShelfActionStyle()).disabled(restorable(batch).isEmpty)
+                        .buttonStyle(ShelfKeyStyle(prominent: true)).disabled(restorable(batch).isEmpty)
                 }
             }.padding(14)
             .confirmationDialog("将选中的 \(stored(batch).count) 项移至 Finder 废纸篓？", isPresented: $confirm) {

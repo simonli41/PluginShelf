@@ -40,19 +40,14 @@ struct LibraryInspector: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(palette.panel, in: .rect(cornerRadius: 8))
-        .clipShape(.rect(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(palette.bezel).allowsHitTesting(false) }
+        .background(palette.panel, in: .rect(cornerRadius: 5))
+        .clipShape(.rect(cornerRadius: 5))
+        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(palette.bezel).allowsHitTesting(false) }
     }
 
     @ViewBuilder private func individual(_ item: CatalogItem) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: palette.kindSymbol(item.kind))
-                .font(.system(size: 18, weight: .medium)).foregroundStyle(palette.kind(item.kind))
-                .frame(width: 37, height: 37)
-                .background(palette.kind(item.kind).opacity(0.12), in: .rect(cornerRadius: 7))
-                .accessibilityHidden(true)
-            Text(item.plugin.name).font(.system(size: 20, weight: .semibold)).tracking(-0.35)
+            Text(item.plugin.name).font(.system(size: 19, weight: .semibold, design: .serif)).tracking(-0.25)
                 .fixedSize(horizontal: false, vertical: true)
             Text(item.vendor).font(.system(size: 12)).foregroundStyle(palette.muted).textSelection(.enabled)
             HStack(spacing: 7) {
@@ -86,9 +81,9 @@ struct LibraryInspector: View {
             HStack {
                 Button("Finder", systemImage: "folder") { m.reveal([item.id]) }
                 Button("复制路径", systemImage: "document.on.document") { copy([item.id]) }
-            }.controlSize(.small)
+            }.buttonStyle(ShelfKeyStyle()).font(.system(size: 11))
         }
-        Button("编辑分类…", systemImage: "tag") { edits(item) }.controlSize(.small)
+        Button("编辑分类…", systemImage: "tag") { edits(item) }.buttonStyle(ShelfKeyStyle()).font(.system(size: 11))
     }
 
     private var multiple: some View {

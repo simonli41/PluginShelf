@@ -61,43 +61,29 @@ struct LibraryView: View {
     }
 
     private func header(_ catalog: [CatalogItem]) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("插件库").font(.system(size: 31, weight: .semibold)).tracking(-0.8)
+        HStack(spacing: 9) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("插件库").font(.system(size: 26, weight: .medium)).tracking(0.4)
                     .foregroundStyle(palette.ink).accessibilityAddTraits(.isHeader)
-                Text(m.inventoryReady ? "\(Set(catalog.map(\.vendor).filter { $0 != "未识别" }).count) 家厂商  /  \(Set(catalog.map { $0.plugin.format }).count) 种格式" : "正在扫描插件目录")
-                    .font(.system(size: 11, weight: .medium)).foregroundStyle(palette.muted)
+                Text(m.inventoryReady ? "\(catalog.count) 个插件 · \(Set(catalog.map(\.vendor).filter { $0 != "未识别" }).count) 家厂商" : "正在扫描插件目录")
+                    .font(.system(size: 11)).foregroundStyle(palette.muted)
             }
-            Spacer(minLength: 12)
-            readout("全部插件", count: catalog.count, symbol: "square.grid.2x2", active: !m.hasCatalogFilters) { m.clearSearch() }
-            readout("收藏", count: catalog.filter(\.favorite).count, symbol: "star",
-                    active: m.catalogFilter.favoritesOnly) { m.catalogFilter.favoritesOnly.toggle() }
-            readout("待分类", count: catalog.filter { $0.kind == .unknown }.count, symbol: "tag",
-                    active: m.catalogFilter.kind == .unknown) {
+            Spacer()
+            scopeKey("收藏", symbol: m.catalogFilter.favoritesOnly ? "star.fill" : "star", active: m.catalogFilter.favoritesOnly) {
+                m.catalogFilter.favoritesOnly.toggle()
+            }
+            scopeKey("待分类", symbol: "tag", active: m.catalogFilter.kind == .unknown) {
                 m.catalogFilter.kind = m.catalogFilter.kind == .unknown ? nil : .unknown
             }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 13)
-        .background {
-            RoundedRectangle(cornerRadius: 10).fill(palette.panel)
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(palette.accent).frame(width: 2).padding(.vertical, 13)
-                }.overlay {
-                    RoundedRectangle(cornerRadius: 10).strokeBorder(palette.bezel)
-                }
-        }
+        }.padding(.horizontal, 14).padding(.vertical, 11)
+            .background { ShelfPlate(palette: palette) }
     }
 
-    private func readout(_ title: String, count: Int, symbol: String, active: Bool, action: @escaping () -> Void) -> some View {
+    private func scopeKey(_ title: String, symbol: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(count.formatted()).font(.system(size: 20, weight: .semibold, design: .monospaced))
-                    .monospacedDigit().foregroundStyle(active ? palette.accent : palette.ink)
-                Label(title, systemImage: symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(palette.muted)
-            }.frame(minWidth: 63, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 7)
-                .background(active ? palette.accent.opacity(0.08) : palette.inset, in: .rect(cornerRadius: 6))
-                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(active ? palette.accent.opacity(0.54) : palette.bezel) }
-        }.buttonStyle(.plain).accessibilityLabel(title + "，\(count) 项").accessibilityAddTraits(active ? .isSelected : [])
+            Label(title, systemImage: symbol).font(.system(size: 11, weight: .medium))
+        }.buttonStyle(ShelfKeyStyle(active: active))
+            .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func commandDeck(_ catalog: [CatalogItem], roomForInspector: Bool, selected: [CatalogItem],
@@ -119,7 +105,7 @@ struct LibraryView: View {
                 }
             }
             HStack(spacing: 8) {
-                formatRail(catalog)
+                formatRail()
                 Spacer(minLength: 2)
                 sortMenu
                 if m.hasCatalogFilters {
@@ -148,7 +134,7 @@ struct LibraryView: View {
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(palette.accent).accessibilityHidden(true)
+            Image(systemName: "magnifyingglass").foregroundStyle(palette.muted).accessibilityHidden(true)
             TextField("名称、厂商、插件 ID…", text: $m.query)
                 .textFieldStyle(.plain).font(.system(size: 13))
                 .focused($searchFocused).accessibilityLabel("搜索插件库")
@@ -160,38 +146,33 @@ struct LibraryView: View {
                     .foregroundStyle(palette.muted).accessibilityHidden(true)
             }
         }.frame(minWidth: 150).padding(.horizontal, 10).frame(height: 32)
-            .background(palette.inset, in: .rect(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(searchFocused ? palette.accent : palette.bezel) }
+            .background(palette.inset, in: .rect(cornerRadius: 4))
+            .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(searchFocused ? palette.accent : palette.bezel) }
     }
 
-    private func formatRail(_ catalog: [CatalogItem]) -> some View {
-        let counts = Dictionary(grouping: catalog, by: { $0.plugin.format }).mapValues(\.count)
-        return ScrollView(.horizontal) {
-            HStack(spacing: 4) {
-                formatKey("全部格式", count: nil, active: m.format == nil) { m.format = nil }
+    private func formatRail() -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 5) {
+                formatKey("全部格式", active: m.format == nil) { m.format = nil }
                 ForEach(Format.allCases, id: \.self) { format in
-                    formatKey(format.rawValue, count: counts[format, default: 0], active: m.format == format) {
+                    formatKey(format.rawValue, active: m.format == format) {
                         m.format = m.format == format ? nil : format
                     }
                 }
-            }
-        }.scrollIndicators(.hidden).frame(height: 25)
+            }.padding(.bottom, 2)
+        }.scrollIndicators(.hidden).frame(height: 28)
     }
 
-    private func formatKey(_ label: String, count: Int?, active: Bool, select: @escaping () -> Void) -> some View {
+    private func formatKey(_ label: String, active: Bool, select: @escaping () -> Void) -> some View {
         Button(action: select) {
             HStack(spacing: 5) {
-                Text(label).font(.system(size: 11, weight: .semibold, design: count == nil ? .default : .monospaced))
-                if let count {
-                    Text(count.formatted()).font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(active ? palette.accentInk : palette.muted)
+                if active {
+                    Circle().fill(palette.green).frame(width: 4, height: 4).accessibilityHidden(true)
                 }
-            }.foregroundStyle(active ? palette.accentInk : palette.ink)
-                .padding(.horizontal, 7).frame(height: 24)
-                .background(active ? palette.accent : palette.panel, in: .rect(cornerRadius: 4))
-                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(active ? .clear : palette.bezel) }
-        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
-            .accessibilityLabel(count.map { label + "，\($0) 项" } ?? label)
+                Text(label).font(.system(size: 11, weight: active ? .semibold : .medium))
+            }
+        }.buttonStyle(ShelfKeyStyle(active: active))
+            .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func vendorPicker(_ catalog: [CatalogItem]) -> some View {
@@ -307,20 +288,20 @@ struct LibraryView: View {
             }.width(min: 58, ideal: 65)
             TableColumn("格式") { item in ShelfFormatBadge(format: item.plugin.format) }.width(52)
             TableColumn("版本") { item in
-                Text(item.plugin.version).font(.system(size: 11, design: .monospaced))
+                Text(item.plugin.version).font(.system(size: 11)).monospacedDigit()
                     .lineLimit(1).help(item.plugin.version)
             }.width(min: 42, ideal: 58)
             TableColumn("日期") { item in
                 Text(item.date?.formatted(date: .numeric, time: .omitted) ?? "—")
-                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(palette.muted).help(item.dateSource)
+                    .font(.system(size: 11)).monospacedDigit().foregroundStyle(palette.muted).help(item.dateSource)
             }.width(min: 76, ideal: 86)
         }
         .tableStyle(.inset)
         .alternatingRowBackgrounds(.disabled)
         .scrollContentBackground(.hidden)
-        .background(palette.panel, in: .rect(cornerRadius: 8))
-        .clipShape(.rect(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(palette.bezel).allowsHitTesting(false) }
+        .background(palette.panel, in: .rect(cornerRadius: 5))
+        .clipShape(.rect(cornerRadius: 5))
+        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(palette.bezel).allowsHitTesting(false) }
         .overlay {
             if rows.isEmpty {
                 if !m.inventoryReady {
@@ -355,8 +336,6 @@ struct LibraryView: View {
     private func footer(_ rows: [CatalogItem], selected: [CatalogItem]) -> some View {
         HStack(spacing: 8) {
             HStack(spacing: 7) {
-                Circle().fill(m.scanningReceipts ? palette.accent : palette.teal)
-                    .frame(width: 6, height: 6).accessibilityHidden(true)
                 Text("\(rows.count) 项结果")
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(palette.muted)
                 if !selected.isEmpty {
@@ -366,13 +345,14 @@ struct LibraryView: View {
             }.accessibilityElement(children: .combine)
             Spacer()
             if rows.count > 1 && selected.count < rows.count {
-                Button("全选结果") { m.selected = Set(rows.map(\.id)) }.controlSize(.small)
+                Button("全选结果") { m.selected = Set(rows.map(\.id)) }.buttonStyle(ShelfKeyStyle()).font(.system(size: 11))
                     .help("只选择当前筛选结果")
             }
             organizationMenu(disabled: selected.isEmpty)
-            Button("安装…", systemImage: "plus") { m.install() }.help("安装本地插件（⌘O）")
+            Button("安装…", systemImage: "plus") { m.install() }.buttonStyle(ShelfKeyStyle()).font(.system(size: 11))
+                .help("安装本地插件（⌘O）")
             Button("预览停用…", systemImage: "pause.circle") { m.previewLibrary() }
-                .buttonStyle(ShelfActionStyle()).disabled(!selected.contains { !m.locked($0.id) })
+                .buttonStyle(ShelfKeyStyle(prominent: true)).disabled(!selected.contains { !m.locked($0.id) })
         }.fixedSize(horizontal: false, vertical: true)
     }
 

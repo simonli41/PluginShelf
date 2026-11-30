@@ -35,10 +35,11 @@ public struct Vault: Sendable {
     private func lock<T>(_ body: () throws -> T) throws -> T {
         try plainAncestors(batches.appendingPathComponent("lock"))
         try fm.createDirectory(at: batches, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let fd = open(layout.store.appendingPathComponent(".lock").path, O_NOFOLLOW | O_CREAT | O_RDWR, 0o600)
+        let fd = open(layout.store.appendingPathComponent(".lock").path, O_NOFOLLOW | O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw ShelfError("无法打开恢复区锁文件") }
         defer { close(fd) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw ShelfError("另一个操作正在使用恢复区，请稍后重试") }
+        defer { flock(fd, LOCK_UN) }
         return try body()
     }
     private func save(_ batch: Batch) throws {

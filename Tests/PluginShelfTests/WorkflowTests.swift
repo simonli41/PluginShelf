@@ -52,9 +52,9 @@ private func settle(_ model: Model) async throws {
     model.clearSearch()
     #expect(!model.hasCatalogFilters && model.visible.count == 8)
     if let output = ProcessInfo.processInfo.environment["PLUGIN_SHELF_SCREENSHOT"] {
-        let light = ProcessInfo.processInfo.environment["PLUGIN_SHELF_LIGHT_PREVIEW"] == "1"
+        let dark = ProcessInfo.processInfo.environment["PLUGIN_SHELF_DARK_PREVIEW"] == "1"
         let compact = ProcessInfo.processInfo.environment["PLUGIN_SHELF_COMPACT_PREVIEW"] == "1"
-        let previewStyle = light ? ShelfAppearance.light : .studio
+        let previewStyle = dark ? ShelfAppearance.studio : .light
         let active = try #require(model.catalog.first { $0.plugin.name == "Copper Delay" && $0.plugin.format == .vst3 })
         model.selected = [active.id]
         model.toggleFavorites([active.id])

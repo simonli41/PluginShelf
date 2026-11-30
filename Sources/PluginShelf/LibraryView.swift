@@ -95,7 +95,7 @@ struct OrganizationSheet: View {
                 Spacer()
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("确认移动 \(plan.moves.count) 项") { m.organize(plan) }
-                    .buttonStyle(ShelfActionStyle()).disabled(plan.moves.isEmpty)
+                    .buttonStyle(ShelfKeyStyle(prominent: true)).disabled(plan.moves.isEmpty)
             }
         }.padding(20).frame(width: 760, height: 470)
     }
