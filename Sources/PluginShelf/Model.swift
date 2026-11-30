@@ -33,6 +33,7 @@ final class Model: ObservableObject {
     @Published var packageSelection = Set<String>()
     @Published var selected = Set<String>()
     @Published var query = ""
+    @Published var librarySearchRequest: UUID?
     @Published var format: Format?
     @Published var scope = "全部位置"
     @Published var catalogFilter = CatalogFilter()

@@ -43,21 +43,25 @@ private func settle(_ model: Model) async throws {
     model.loadSearch(try #require(model.savedSearches.first))
     #expect(model.visible.count == 2)
     model.clearSearch()
+    model.page = .receipts
+    model.focusLibrarySearch()
+    #expect(model.page == .library && model.librarySearchRequest != nil)
+    model.librarySearchRequest = nil
+    model.format = .vst3
+    #expect(model.hasCatalogFilters && model.visibleCatalog.allSatisfy { $0.plugin.format == .vst3 })
+    model.clearSearch()
+    #expect(!model.hasCatalogFilters && model.visible.count == 8)
     if let output = ProcessInfo.processInfo.environment["PLUGIN_SHELF_SCREENSHOT"] {
-        _ = NSApplication.shared
-        let host = NSHostingView(rootView: MainView().environmentObject(model).background(Color(nsColor: .windowBackgroundColor)).environment(\.controlActiveState, .key).environment(\.locale, Locale(identifier: "zh_CN")))
-        let rect = NSRect(x: 0, y: 0, width: 1040, height: 580)
-        let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.title = "PluginShelf"
-        window.contentView = host
-        window.makeKeyAndOrderFront(nil)
-        try await Task.sleep(nanoseconds: 750_000_000)
-        host.layoutSubtreeIfNeeded()
-        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        let data = try #require(rep.representation(using: .png, properties: [:]))
-        try data.write(to: URL(fileURLWithPath: output))
-        window.orderOut(nil)
+        let light = ProcessInfo.processInfo.environment["PLUGIN_SHELF_LIGHT_PREVIEW"] == "1"
+        let compact = ProcessInfo.processInfo.environment["PLUGIN_SHELF_COMPACT_PREVIEW"] == "1"
+        let previewStyle = light ? ShelfAppearance.light : .studio
+        let active = try #require(model.catalog.first { $0.plugin.name == "Copper Delay" && $0.plugin.format == .vst3 })
+        model.selected = [active.id]
+        model.toggleFavorites([active.id])
+        try await renderWorkbench(model, defaults: defaults, output: output, style: previewStyle,
+                                  width: compact ? 900 : 1240, height: compact ? 565 : 727)
+        model.toggleFavorites([active.id])
+        model.selected.removeAll()
     }
     model.record(); model.query = "Copper"; model.format = .vst3
     let plugin = try #require(model.visible.first)
@@ -73,4 +77,30 @@ private func settle(_ model: Model) async throws {
     model.finish(batch, ids: Set(batch.entries.map(\.id)), trash: false, finder: false)
     try await settle(model)
     #expect(model.visible.count == 1 && model.differences.isEmpty)
+}
+
+
+@MainActor
+private func renderWorkbench(_ model: Model, defaults: UserDefaults, output: String, style: ShelfAppearance,
+                             width: Double, height: Double) async throws {
+    _ = NSApplication.shared
+    defaults.set(style.rawValue, forKey: "shelfAppearance")
+    defaults.set(true, forKey: "shelfInspector")
+    let host = NSHostingView(rootView: MainView().environmentObject(model)
+        .defaultAppStorage(defaults)
+        .environment(\.controlActiveState, .key)
+        .environment(\.locale, Locale(identifier: "zh_CN")))
+    let rect = NSRect(x: 0, y: 0, width: width, height: height)
+    let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    window.appearance = NSAppearance(named: style == .light ? .aqua : .darkAqua)
+    window.title = "PluginShelf"
+    window.contentView = host
+    window.makeKeyAndOrderFront(nil)
+    defer { window.orderOut(nil) }
+    try await Task.sleep(nanoseconds: 750_000_000)
+    host.layoutSubtreeIfNeeded()
+    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    let data = try #require(bitmap.representation(using: .png, properties: [:]))
+    try data.write(to: URL(fileURLWithPath: output))
 }

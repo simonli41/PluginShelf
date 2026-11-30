@@ -52,8 +52,9 @@ extension Model {
         }
     }
 
-    var visibleCatalog: [CatalogItem] {
-        let all = catalog
+    var visibleCatalog: [CatalogItem] { visibleCatalog(in: catalog) }
+
+    func visibleCatalog(in all: [CatalogItem]) -> [CatalogItem] {
         let counts = Dictionary(grouping: all, by: \.familyKey).mapValues(\.count)
         let search = CatalogQuery(query)
         let now = Date()
@@ -87,6 +88,15 @@ extension Model {
             let names = a.plugin.name.localizedStandardCompare(b.plugin.name)
             return names == .orderedSame ? a.id < b.id : names == .orderedAscending
         }
+    }
+
+    func focusLibrarySearch() {
+        page = .library
+        librarySearchRequest = UUID()
+    }
+
+    var hasCatalogFilters: Bool {
+        !query.isEmpty || format != nil || scope != "全部位置" || catalogFilter != CatalogFilter() || focusedFamily != nil
     }
 
     func clearSearch() {
