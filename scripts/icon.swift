@@ -20,7 +20,8 @@ for size in [16, 32, 128, 256, 512] {
         inset.lineWidth = 1.4
         inset.stroke()
         NSColor(srgbRed: 0.28, green: 0.19, blue: 0.13, alpha: 1).setFill()
-        for (x, height) in [(31, 14), (40.5, 27), (50, 38), (59.5, 24), (69, 15)] {
+        let bars: [(CGFloat, CGFloat)] = [(31, 14), (40.5, 27), (50, 38), (59.5, 24), (69, 15)]
+        for (x, height) in bars {
             NSBezierPath(roundedRect: NSRect(x: x-2.1, y: 50-height/2, width: 4.2, height: height),
                          xRadius: 1.3, yRadius: 1.3).fill()
         }
