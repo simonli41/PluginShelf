@@ -70,6 +70,24 @@ PluginShelf 帮你回答三个问题：这台 Mac 装了哪些插件？这个安
 - Waves 等产品可能让多个效果共享一个外层插件壳。在插件库中停用该文件会一起影响壳内提供的效果。右键保护该路径可以避免把整组效果移走。
 - 「全部位置」可区分用户与全机副本。多选使用 ⌘ 点选或 Shift 连选。筛选改变后，批量停用只纳入仍可见、已选择且未受保护的项目。
 
+## 分类、系列与检索
+
+- 插件库的厂商、类型、格式、安装范围与日期条件可以叠加。按名称、厂商、类型、系列、版本和日期排序。信息不足的条目可右键「编辑分类」。有可靠元数据的同厂商同名兄弟格式可以为未识别条目补充类型。
+- AU 类型和厂商来自 `AudioComponents`；VST3 读取包内可选的 `moduleinfo.json`，支持 JSON5、旧版目录和一个文件里多个音频类的情况。部分品牌可由明确的 Bundle ID 识别。对于缺失或互相冲突的资料，界面显示「未识别」，分类过程不会执行插件代码。[Apple Audio Components](https://developer.apple.com/documentation/audiotoolbox/audio-components) · [Steinberg VST3 moduleinfo](https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical%2BDocumentation/VST%2BModule%2BArchitecture/ModuleInfo-JSON.html)
+- 安装时间优先用匹配路径的安装收据日期。无有效收据时显示文件创建时间，界面会标明来源。复制、迁移和恢复备份可能保留创建时间，因此用「只显示有安装收据日期的插件」可以只看有收据依据的条目。
+- 在窗口工具栏可组合多个词，用引号保留短语，用减号排除条件。例如 `vendor:"Acustica Audio" format:vst3 -version:ZL`。字段还包括 `type`、`family`、`path`、`id` 及对应中文名称。可用 `date:2026-11-30` 查某天，或用 `after:` 与 `before:` 限定日期。可保存当前检索，并收藏或复制插件路径。
+- 右键选「查看产品系列」即可查看同一组的完整路径、格式、真实版本号和命名变体。明确识别为 Acustica 的名称支持常见的数字发行版、ZL、EQ、COMP、PRE 和 STRIP，例如 `SAND4ZL` 与 `SAND 3 Comp`。不同条目始终各自保留，猜不准的名称可手动设置系列，多选后可一次归入同一系列。[Acustica ZL 说明](https://acusticaudio.freshdesk.com/support/solutions/articles/35000097959-what-is-a-zl-instance-for) · [Aquarius 用户指南](https://acusticaudio.freshdesk.com/support/solutions/articles/35000185197-aquarius-desktop-application-online-user-guide)
+
+## 整理宿主的插件文件夹
+
+选中插件后打开「整理目录」，选择按厂商、类型或两者整理。预览显示源路径、目标路径和跳过理由。确认后，符合条件的包移入同一个格式目录下的 `PluginShelf/` 分类子目录，例如 `~/Library/Audio/Plug-Ins/VST3/PluginShelf/Desk Audio/效果器/`。
+
+首版物理移动覆盖当前用户标准目录顶层、无安装收据且具备独立入口的 VST2、VST3、CLAP 插件包。全机目录、AU/AAX/RTAS、符号链接、受保护、疑似有同目录配套文件、已知 Acustica 或 Waves 共享壳保留原位。宿主对嵌套路径的发现能力受宿主和版本影响，先关闭宿主，整理后重扫并在工程副本核对加载与自动化。如果不再识别，从「恢复区」选中「已整理」记录恢复原位。遇到同名文件会报冲突，保留两份内容。[Ableton 官方扫描目录说明](https://help.ableton.com/hc/en-us/articles/115000349184-VST-AU-plug-in-doesn-t-appear-in-Live-s-Browser)
+
+## 插件损坏后的排查研究
+
+[插件故障诊断与工程恢复计划](docs/plugin-recovery-plan.md) 记录了架构、代码签名、宿主扫描、授权、供应商资源和项目迁移的诊断顺序。计划中的诊断与恢复助手尚未实施。
+
 ## 收据模式怎样决定哪些文件可以移动
 
 1. 在「安装收据」中通过系统的 `pkgutil --pkgs-plist` 列举收据，跳过 Apple 命名空间，读取启动卷第三方收据的包标识、版本、安装时间、安装基准目录和相对路径。厂商偏好设置、文件名和安装包标识是不同的信息。
@@ -172,7 +190,7 @@ shasum -a 256 dist/PluginShelf-universal.zip
 
 Apple 已发布 macOS 27 Golden Gate SDK 及系统变更说明。兼容性记录应同时注明构建 SDK、最低部署目标和实际运行的系统版本。[Apple macOS 27 Release Notes](https://developer.apple.com/documentation/macos-release-notes/macos-27-release-notes)
 
-工作流位于 [macOS 兼容性检查](.github/workflows/macos.yml)。构建任务在 macOS 15 打包并上传 ZIP，两个验证任务各自解出**同一份 ZIP**，核验签名并运行只读扫描。同时，它们各自在本机运行源码测试及 Release 构建。27 使用 GitHub 提供的 `xcode-27` 标签，并显式断言 `sw_vers` 返回的主版本为 27；镜像标签变更或宿主不符会在日志中暴露。应以实际绿色运行记录更新上表。[GitHub 托管运行器标签](https://github.com/actions/runner-images/blob/main/README.md)
+工作流位于 [macOS 兼容性检查](.github/workflows/macos.yml)。macOS 27 作业还会使用 Xcode 官方 macOS 27 SDK 生成独立的 arm64 App。界面采用标准 SwiftUI 侧栏、窗口工具栏和原生搜索，随运行系统采用相应外观。[Apple Liquid Glass 指南](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)构建任务在 macOS 15 打包并上传 ZIP，两个验证任务各自解出**同一份 ZIP**，核验签名并运行只读扫描。同时，它们各自在本机运行源码测试及 Release 构建。27 使用 GitHub 提供的 `xcode-27` 标签，并显式断言 `sw_vers` 返回的主版本为 27；镜像标签变更或宿主不符会在日志中暴露。应以实际绿色运行记录更新上表。[GitHub 托管运行器标签](https://github.com/actions/runner-images/blob/main/README.md)
 
 ### 测试复现
 
@@ -190,7 +208,7 @@ PLUGIN_SHELF_SCREENSHOT="$PWD/docs/plugin-library.png" \
   swift test --disable-xctest --filter libraryPreviewStageRestoreThroughModel
 ```
 
-本地完整运行通过 15 项测试。覆盖六种格式、双安装范围、厂商子目录、避免重复扫描包内插件、含空格路径、拒绝越界、源文件变化、符号链接、共享子文件、精确偏好与空目录、真实废纸篓、恢复冲突、中断记录重建、损坏批次隔离、安装复制、快照差异、收据清理前置检查，以及界面模型的预览、停用、恢复整条路径。真实安装数据库的检查只记录汇总，并抽查候选插件与系统收据拥有者的一致性。
+本地完整运行通过 19 项测试。覆盖六种格式、双安装范围、厂商子目录、避免重复扫描包内插件、含空格路径、拒绝越界、源文件变化、符号链接、共享子文件、精确偏好与空目录、真实废纸篓、恢复冲突、中断记录重建、损坏批次隔离、安装复制、快照差异、收据清理前置检查，以及界面模型的检索、预览、停用、恢复整条路径。新版测试还覆盖 AU/VST3 分类、Acustica 命名变体与 JSON5 元数据、旧版清单兼容、目录整理、冲突处理和撤销。真实安装数据库的检查只记录汇总，并抽查候选插件与系统收据拥有者的一致性。
 
 手工验收可以从一个临时用户账户开始。先记录基准，在用户 VST3 目录放入测试插件，刷新并核对新增；停用后重新打开宿主，恢复后再次扫描。再让旧版停用、安装同名新版，核对恢复冲突是否保留两份文件。对于需要管理员身份的目录，应同时试一次取消授权和一次在测试目录内授权。发布验收记录可附上系统构建号、芯片、SDK、签名类型、测试输出及宿主名称。
 

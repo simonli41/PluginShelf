@@ -224,3 +224,102 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     #expect(moved.sameObject(identity))
     if moved.sameObject(identity) { try f.fm.removeItem(atPath: dest) }
 }
+
+@Test func catalogReadsAUAndVSTMetadataAndGroupsAcquaVariants() throws {
+    let f = try Fixture()
+    let au = try f.plugin("SAND4ZL.component", at: f.layout.root(.au, user: true))
+    let auInfo: [String: Any] = [
+        "CFBundleIdentifier": "com.acustica-audio.sand4zl",
+        "CFBundleExecutable": "Echo",
+        "AudioComponents": [["name": "Acustica Audio: SAND4 ZL", "type": "aufx"]]
+    ]
+    try PropertyListSerialization.data(fromPropertyList: auInfo, format: .xml, options: 0)
+        .write(to: au.appendingPathComponent("Contents/Info.plist"))
+    let vst = try f.plugin("SAND 3 Comp.vst3")
+    let resources = vst.appendingPathComponent("Contents/Resources")
+    try f.fm.createDirectory(at: resources, withIntermediateDirectories: true)
+    try Data("""
+    {
+      // VST3 uses JSON5.
+      'Factory Info': {'Vendor': 'ACUSTICA AUDIO'},
+      'Classes': [{'Category': 'Audio Module Class', 'Sub Categories': ['Fx|Dynamics']}],
+    }
+    """.utf8).write(to: resources.appendingPathComponent("moduleinfo.json"))
+
+    let rows = scan(f.layout).plugins
+    let standard = try #require(rows.first { $0.path == au.path }).metadata
+    let compressor = try #require(rows.first { $0.path == vst.path }).metadata
+    #expect(standard?.kind == .effect && standard?.family == "SAND")
+    #expect(standard?.variant == "版本 4 · ZL")
+    #expect(compressor?.vendor == "Acustica Audio" && compressor?.kind == .effect)
+    #expect(compressor?.tags == ["Dynamics"])
+    #expect(compressor?.family == "SAND" && compressor?.variant == "版本 3 · COMP")
+    let item = CatalogItem(try #require(rows.first { $0.path == vst.path }))
+    #expect(item.matches(#"vendor:"acustica audio" type:fx format:vst3 -version:ZL"#))
+    #expect(!item.matches(#"family:sand -version:COMP"#))
+    #expect(item.dateSource == "文件创建时间")
+    let receipt = CatalogItem(item.plugin, receiptDate: Date(timeIntervalSince1970: 100))
+    #expect(receipt.date == Date(timeIntervalSince1970: 100) && receipt.dateSource == "安装收据")
+    #expect(receipt.matches("before:2000-01-01"))
+    #expect(!receipt.matches("after:2000-01-01"))
+    #expect(!receipt.matches("after:2000-02-30"))
+}
+
+@Test func catalogRecognizesMixedClassesAndReadsOldSnapshots() throws {
+    let metadata = CatalogMetadata(name: "Looper", format: .vst3, info: [:], module: [
+        "Classes": [["Category": "Audio Module Class", "Sub Categories": ["Fx|Instrument|Sampler"]]]
+    ], fileCreated: nil)
+    #expect(metadata.kind == .mixed && metadata.tags == ["Sampler"])
+    let f = try Fixture()
+    _ = try f.plugin()
+    let current = Snapshot(scan(f.layout).plugins)
+    let encoded = try JSONEncoder().encode(current)
+    var old = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    let plugins = try #require(old["plugins"] as? [[String: Any]])
+    old["plugins"] = plugins.map { $0.filter { $0.key != "metadata" } }
+    let decoded = try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: old))
+    #expect(decoded.plugins.first?.metadata == nil)
+    #expect(current.changes(from: decoded).isEmpty)
+}
+
+@Test func organizedFilesStayScannableCannotBeTrashedFromJournalAndCanBeRestored() throws {
+    let f = try Fixture(), plugin = try f.plugin(), vault = Vault(f.layout)
+    let item = CatalogItem(try #require(scan(f.layout).plugins.first),
+                           override: CatalogOverride(vendor: "Desk Audio", kind: .effect))
+    let plan = try Organizer(f.layout).plan([item], rule: .vendorAndKind, owners: { _ in [] })
+    let move = try #require(plan.moves.first)
+    #expect(move.destination.hasSuffix("/VST3/PluginShelf/Desk Audio/效果器/Echo.vst3"))
+    var batch = try vault.organize(plan, owners: { _ in [] })
+    #expect(batch.entries.first?.state == .organized)
+    #expect(scan(f.layout).plugins.map(\.path) == [move.destination])
+    batch.entries[0].state = .planned
+    let manifest = f.layout.store.appendingPathComponent("Batches/" + batch.id.uuidString + "/manifest.json")
+    try JSONEncoder().encode(batch).write(to: manifest, options: .atomic)
+    #expect(try vault.history().first?.entries.first?.state == .organized)
+    let ids = Set(batch.entries.map(\.id))
+    #expect(try vault.finish(batch.id, entries: ids, trash: true).entries[0].state == .organized)
+    _ = try f.plugin()
+    #expect(try vault.finish(batch.id, entries: ids, trash: false).entries[0].state == .organized)
+    try f.fm.removeItem(at: plugin)
+    #expect(try vault.finish(batch.id, entries: ids, trash: false).entries[0].state == .restored)
+    #expect(scan(f.layout).plugins.map(\.path) == [plugin.path])
+}
+
+@Test func organizerRetainsAcusticaAndReceiptManagedOrCompanionFiles() throws {
+    let f = try Fixture()
+    let zipped = try f.plugin("Copper.vst3")
+    _ = try f.plugin("Managed.vst3")
+    let acqua = try f.plugin("SAND4.vst3")
+    let metadata = ["CFBundleIdentifier": "com.acusticaaudio.SAND4", "CFBundleExecutable": "Echo"]
+    try PropertyListSerialization.data(fromPropertyList: metadata, format: .xml, options: 0)
+        .write(to: acqua.appendingPathComponent("Contents/Info.plist"))
+    try Data("asset".utf8).write(to: zipped.deletingLastPathComponent().appendingPathComponent("Copper.N2V"))
+    let rows = scan(f.layout).plugins.map { CatalogItem($0, override: CatalogOverride(vendor: "Example")) }
+    let plan = try Organizer(f.layout).plan(rows, rule: .vendor, owners: { path in
+        path.contains("Managed.vst3") ? ["test.installer"] : []
+    })
+    #expect(plan.moves.isEmpty && plan.skipped.count == 3)
+    #expect(plan.skipped.contains { $0.contains("配套文件") })
+    #expect(plan.skipped.contains { $0.contains("厂商管理") })
+    #expect(plan.skipped.contains { $0.contains("安装器登记") })
+}

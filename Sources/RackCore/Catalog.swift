@@ -1,0 +1,218 @@
+import Foundation
+
+public enum PluginKind: String, CaseIterable, Codable, Sendable {
+    case effect = "效果器", instrument = "乐器", midi = "MIDI 效果", mixed = "多用途", unknown = "未识别"
+
+    var synonyms: [String] {
+        switch self {
+        case .effect: return ["fx", "effect", "效果"]
+        case .instrument: return ["instrument", "inst", "synth"]
+        case .midi: return ["midi"]
+        case .mixed: return ["mixed", "hybrid"]
+        case .unknown: return ["unknown"]
+        }
+    }
+}
+
+public struct CatalogMetadata: Hashable, Codable, Sendable {
+    public var vendor: String?
+    public var kind: PluginKind = .unknown
+    public var tags: [String] = []
+    public var family: String?
+    public var variant: String?
+    public var fileCreated: Date?
+    public var detectedVendor: String { vendor ?? "未识别" }
+    public var detectedKind: PluginKind { kind }
+
+    init(name: String, format: Format, info: [String: Any], module: [String: Any], fileCreated: Date?) {
+        self.fileCreated = fileCreated
+        let au = format == .au ? (info["AudioComponents"] as? [[String: Any]] ?? []) : []
+        let classes = (module["Classes"] as? [[String: Any]] ?? []).filter {
+            ($0["Category"] as? String)?.lowercased() == "audio module class"
+        }
+        let factory = module["Factory Info"] as? [String: Any]
+        let declared = [
+            factory?["Vendor"] as? String,
+            classes.first?["Vendor"] as? String,
+            au.compactMap { component -> String? in
+                guard let label = component["name"] as? String, let colon = label.firstIndex(of: ":") else { return nil }
+                return String(label[..<colon])
+            }.first,
+            info["CFBundleVendor"] as? String,
+            info["Manufacturer"] as? String
+        ].compactMap { clean($0) }.first
+        let identifier = (info["CFBundleIdentifier"] as? String ?? "").lowercased()
+        vendor = canonicalVendor(declared, identifier: identifier)
+        let kindCodes = Set(au.compactMap { ($0["type"] as? String)?.lowercased() })
+        let groups = classes.compactMap { $0["Sub Categories"] as? [String] }
+        let vst: [String] = groups.joined().flatMap { category in
+            category.split(separator: "|").map(String.init)
+        }
+        let categories = Set(vst.map { $0.lowercased() })
+        var kinds = Set<PluginKind>()
+        if !kindCodes.isDisjoint(with: ["aumu"]) || categories.contains("instrument") { kinds.insert(.instrument) }
+        if !kindCodes.isDisjoint(with: ["aufx", "aumf", "aupn"]) || categories.contains("fx") { kinds.insert(.effect) }
+        if kindCodes.contains("aumi") { kinds.insert(.midi) }
+        kind = kinds.count > 1 ? .mixed : (kinds.first ?? .unknown)
+        tags = Array(Set(vst.filter { !["fx", "instrument"].contains($0.lowercased()) })).sorted()
+        if vendor == "Acustica Audio" {
+            (family, variant) = acquaFamily(name)
+        } else {
+            family = name
+        }
+    }
+}
+
+private func clean(_ value: String?) -> String? {
+    guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+    return value
+}
+
+private func canonicalVendor(_ declared: String?, identifier: String) -> String? {
+    let brands: [(String, [String])] = [
+        ("Acustica Audio", ["acustica", "acusticaaudio", "acustica-audio"]), ("FabFilter", ["fabfilter"]),
+        ("Native Instruments", ["native-instruments", "nativeinstruments"]), ("iZotope", ["izotope"]),
+        ("Waves", ["wavesaudio", "waves"]), ("Valhalla DSP", ["valhalladsp"]),
+        ("Soundtoys", ["soundtoys"]), ("Universal Audio", ["uaudio", "universalaudio"]),
+        ("Arturia", ["arturia"]), ("MeldaProduction", ["meldaproduction"]),
+        ("Plugin Alliance", ["plugin-alliance", "pluginalliance"]), ("Celemony", ["celemony"])
+    ]
+    let identifiers = identifier.split(separator: ".").prefix(3).map(String.init)
+    let name = declared.map { folded($0).filter(\.isLetter) }
+    for (brand, aliases) in brands {
+        if identifiers.contains(where: aliases.contains) || name == folded(brand).filter(\.isLetter) { return brand }
+    }
+    return declared
+}
+
+private func acquaFamily(_ name: String) -> (String, String?) {
+    let expression = #"(?i)^([A-Z][A-Z -]*?)(?:[ _-]*([0-9]+(?:\.[0-9]+)*))?((?:[ _-]*(?:ZERO[ _-]*LATENCY|ZL|COMP(?:RESSOR)?|PRE(?:AMP)?|EQ|STRIP))*)$"#
+    guard let regex = try? NSRegularExpression(pattern: expression),
+          let match = regex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+          let stemRange = Range(match.range(at: 1), in: name) else { return (name, nil) }
+    let stem = name[stemRange].trimmingCharacters(in: CharacterSet(charactersIn: " _-"))
+    guard stem.count >= 3 else { return (name, nil) }
+    let number = Range(match.range(at: 2), in: name).map { String(name[$0]) }
+    let suffix = Range(match.range(at: 3), in: name).map { String(name[$0]) } ?? ""
+    // With no explicit separator or release number, keep ambiguous alphabetic names intact.
+    guard number != nil || suffix.first.map({ " _-".contains($0) }) == true else { return (name, nil) }
+    let mode = suffix.trimmingCharacters(in: CharacterSet(charactersIn: " _-")).uppercased()
+    return (stem.uppercased(), [number.map { "版本 " + $0 }, mode.isEmpty ? nil : mode].compactMap { $0 }.joined(separator: " · "))
+}
+
+func folded(_ value: String) -> String {
+    value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+}
+
+public struct CatalogOverride: Hashable, Codable, Sendable {
+    public var vendor: String?
+    public var kind: PluginKind?
+    public var family: String?
+    public init(vendor: String? = nil, kind: PluginKind? = nil, family: String? = nil) {
+        self.vendor = clean(vendor); self.kind = kind; self.family = clean(family)
+    }
+    public var isEmpty: Bool { vendor == nil && kind == nil && family == nil }
+}
+
+public struct CatalogItem: Identifiable, Sendable {
+    public let plugin: Plugin
+    public let vendor: String
+    public let kind: PluginKind
+    public let family: String
+    public let variant: String?
+    public let receiptDate: Date?
+    public let favorite: Bool
+    public var id: String { plugin.id }
+    public var date: Date? { receiptDate ?? plugin.metadata?.fileCreated }
+    public var dateSource: String { receiptDate != nil ? "安装收据" : date != nil ? "文件创建时间" : "无日期记录" }
+    public var familyKey: String { folded(vendor) + "\u{1f}" + folded(family) }
+
+    public init(_ plugin: Plugin, receiptDate: Date? = nil, override: CatalogOverride? = nil, favorite: Bool = false,
+                relatedKind: PluginKind? = nil) {
+        self.plugin = plugin; self.receiptDate = receiptDate; self.favorite = favorite
+        vendor = override?.vendor ?? plugin.metadata?.vendor ?? "未识别"
+        let detectedKind = plugin.metadata?.kind ?? .unknown
+        kind = override?.kind ?? (detectedKind == .unknown ? relatedKind ?? .unknown : detectedKind)
+        family = override?.family ?? plugin.metadata?.family ?? plugin.name
+        variant = plugin.metadata?.variant
+    }
+
+    public func matches(_ query: String) -> Bool {
+        CatalogQuery(query).matches(self)
+    }
+}
+
+public struct CatalogQuery {
+    private struct Term {
+        let field: String
+        let value: String
+        let negative: Bool
+    }
+    private let terms: [Term]
+
+    public init(_ text: String) {
+        var tokens: [String] = [], token = "", quoted = false
+        for character in text {
+            if character == "\"" { quoted.toggle() }
+            else if character.isWhitespace && !quoted {
+                if !token.isEmpty { tokens.append(token); token = "" }
+            } else { token.append(character) }
+        }
+        if !token.isEmpty { tokens.append(token) }
+        terms = tokens.compactMap { token in
+            let negative = token.hasPrefix("-") && token.count > 1
+            let word = negative ? String(token.dropFirst()) : token
+            let parts = word.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            if parts.count == 2 && !parts[1].isEmpty {
+                return Term(field: folded(String(parts[0])), value: folded(String(parts[1])), negative: negative)
+            }
+            return Term(field: "", value: folded(word), negative: negative)
+        }
+    }
+
+    public func matches(_ item: CatalogItem) -> Bool {
+        let p = item.plugin
+        let all = [p.name, p.bundleID, p.path, p.version, p.format.rawValue, item.vendor, item.family,
+                   item.variant ?? "", item.kind.rawValue] + item.kind.synonyms + (p.metadata?.tags ?? [])
+        return terms.allSatisfy { term in
+            let fields: [String]
+            switch term.field {
+            case "vendor", "厂家", "厂商": fields = [item.vendor]
+            case "type", "类型": fields = [item.kind.rawValue] + item.kind.synonyms
+            case "format", "格式": fields = [p.format.rawValue]
+            case "version", "版本": fields = [p.version, item.variant ?? ""]
+            case "family", "产品": fields = [item.family]
+            case "path", "路径": fields = [p.path]
+            case "id": fields = [p.bundleID]
+            case "after", "before", "date", "晚于", "早于", "日期":
+                guard let date = item.date, let threshold = day(term.value) else { return term.negative }
+                let calendar = Calendar.current
+                let comparison = calendar.compare(date, to: threshold, toGranularity: .day)
+                let matched: Bool
+                switch term.field {
+                case "after", "晚于": matched = comparison == .orderedDescending
+                case "before", "早于": matched = comparison == .orderedAscending
+                default: matched = comparison == .orderedSame
+                }
+                return matched != term.negative
+            case "": fields = all
+            default: return all.contains { folded($0).contains(term.field + ":" + term.value) } != term.negative
+            }
+            return fields.contains { folded($0).contains(term.value) } != term.negative
+        }
+    }
+}
+
+
+private func day(_ input: String) -> Date? {
+    let parts = input.split(separator: "-", omittingEmptySubsequences: false)
+    guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+          let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
+    let calendar = Calendar(identifier: .gregorian)
+    let components = DateComponents(year: year, month: month, day: day)
+    guard let date = calendar.date(from: components),
+          calendar.component(.year, from: date) == year,
+          calendar.component(.month, from: date) == month,
+          calendar.component(.day, from: date) == day else { return nil }
+    return date
+}

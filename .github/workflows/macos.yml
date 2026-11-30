@@ -43,3 +43,16 @@ jobs:
           app="$RUNNER_TEMP/shelf/PluginShelf.app"
           codesign --verify --strict --all-architectures "$app"
           "$app/Contents/MacOS/PluginShelf" --check
+      - name: Build a packaged app with the macOS 27 SDK
+        if: matrix.major == '27'
+        run: |
+          test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" = "27"
+          BUILD_ARCHS=arm64 DIST_DIR=dist/sdk27 scripts/build-app.sh
+          app=dist/sdk27/PluginShelf.app
+          xcrun vtool -show-build "$app/Contents/MacOS/PluginShelf"
+          "$app/Contents/MacOS/PluginShelf" --check
+      - uses: actions/upload-artifact@v4
+        if: matrix.major == '27'
+        with:
+          name: PluginShelf-macOS27-SDK-arm64
+          path: dist/sdk27/PluginShelf-arm64.zip

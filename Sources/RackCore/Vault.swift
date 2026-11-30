@@ -10,8 +10,9 @@ public struct Entry: Codable, Identifiable, Sendable {
     public var state: State
     public var note: String
     public var trashPath: String?
+    public var organizedPath: String?
     public enum State: String, Codable, Sendable {
-        case planned = "待执行", stored = "已停用", restored = "已恢复", trashed = "已移至废纸篓", failed = "未完成", missing = "需核查"
+        case planned = "待执行", organized = "已整理", stored = "已停用", restored = "已恢复", trashed = "已移至废纸篓", failed = "未完成", missing = "需核查"
     }
 }
 public struct Batch: Codable, Identifiable, Sendable {
@@ -28,7 +29,8 @@ public struct Vault: Sendable {
     private func folder(_ id: UUID) -> URL { batches.appendingPathComponent(id.uuidString) }
     private func manifest(_ id: UUID) -> URL { folder(id).appendingPathComponent("manifest.json") }
     public func payload(_ batch: UUID, _ item: Entry) -> URL {
-        folder(batch).appendingPathComponent(item.id.uuidString).appendingPathComponent(URL(fileURLWithPath: item.original).lastPathComponent)
+        if let path = item.organizedPath { return URL(fileURLWithPath: path) }
+        return folder(batch).appendingPathComponent(item.id.uuidString).appendingPathComponent(URL(fileURLWithPath: item.original).lastPathComponent)
     }
     private func lock<T>(_ body: () throws -> T) throws -> T {
         try plainAncestors(batches.appendingPathComponent("lock"))
@@ -51,11 +53,14 @@ public struct Vault: Sendable {
         for i in batch.entries.indices {
             let e = batch.entries[i], dest = payload(id, e)
             try validatePath(e.original, e.role, e.receipt)
+            if e.organizedPath != nil {
+                try Organizer.validatePaths(layout, from: URL(fileURLWithPath: e.original), to: dest)
+            }
             try plainAncestors(dest)
             if let node = try? Identity.read(dest.path) {
-                if node.sameObject(e.identity) { batch.entries[i].state = .stored }
+                if node.sameObject(e.identity) { batch.entries[i].state = e.organizedPath == nil ? .stored : .organized }
                 else { batch.entries[i].state = .missing; batch.entries[i].note = "暂存位置的文件已被替换" }
-            } else if e.state == .planned || e.state == .stored || e.state == .missing {
+            } else if e.state == .planned || e.state == .stored || e.state == .organized || e.state == .missing {
                 if let source = try? Identity.read(e.original), source.sameObject(e.identity) {
                     batch.entries[i].state = e.state == .planned ? .failed : .restored
                 } else {
@@ -170,6 +175,36 @@ public struct Vault: Sendable {
             return batch
         }
     }
+    public func organize(_ plan: OrganizationPlan,
+                         owners: (String) throws -> Set<String> = { try Receipts().ownership(of: $0) }) throws -> Batch {
+        guard !plan.moves.isEmpty else { throw ShelfError("没有可整理的插件") }
+        return try lock {
+            var batch = Batch(id: UUID(), date: Date(), entries: plan.moves.map {
+                Entry(id: UUID(), original: $0.original, role: .plugin, receipt: nil, identity: $0.identity,
+                      state: .planned, note: "", organizedPath: $0.destination)
+            })
+            try fm.createDirectory(at: folder(batch.id), withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try save(batch)
+            for index in batch.entries.indices {
+                let item = batch.entries[index]
+                let source = URL(fileURLWithPath: item.original), destination = payload(batch.id, item)
+                do {
+                    try Task.checkCancellation()
+                    let identity = try Organizer.check(layout, from: source, to: destination, owners: owners)
+                    guard identity == item.identity else { throw ShelfError("预览后源插件发生变化") }
+                    try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try move(source, destination, finder: false)
+                    batch.entries[index].state = .organized
+                } catch {
+                    batch.entries[index].state = .failed
+                    batch.entries[index].note = error.localizedDescription
+                }
+                try save(batch)
+            }
+            return batch
+        }
+    }
+
     private func verifyTree(_ root: URL, receipt: String, owners: (String) throws -> Set<String>) throws {
         func check(_ url: URL) throws {
             try Task.checkCancellation()
@@ -193,7 +228,9 @@ public struct Vault: Sendable {
     public func finish(_ id: UUID, entries: Set<UUID>, trash: Bool, finder: Bool = false) throws -> Batch {
         try lock {
             var batch = try load(id)
-            for i in batch.entries.indices where entries.contains(batch.entries[i].id) && batch.entries[i].state == .stored {
+            for i in batch.entries.indices where entries.contains(batch.entries[i].id) {
+                let state = batch.entries[i].state
+                guard state == .stored || (!trash && state == .organized) else { continue }
                 let item = batch.entries[i], source = payload(id, item)
                 do {
                     try plainAncestors(source)

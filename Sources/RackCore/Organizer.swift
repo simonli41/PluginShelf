@@ -1,0 +1,129 @@
+import Foundation
+
+public enum OrganizationRule: String, CaseIterable, Identifiable, Sendable {
+    case vendor = "厂商", kind = "类型", vendorAndKind = "厂商和类型"
+    public var id: Self { self }
+}
+
+public struct OrganizationMove: Identifiable, Sendable {
+    public var id: String { original }
+    public let original: String
+    public let destination: String
+    let identity: Identity
+}
+
+public struct OrganizationPlan: Identifiable, Sendable {
+    public let id = UUID()
+    public var moves: [OrganizationMove] = []
+    public var skipped: [String] = []
+}
+
+public struct Organizer: Sendable {
+    let layout: Layout
+    public init(_ layout: Layout) { self.layout = layout }
+
+    public func plan(_ items: [CatalogItem], rule: OrganizationRule, protected: Set<String> = [],
+                     owners: (String) throws -> Set<String> = { try Receipts().ownership(of: $0) }) throws -> OrganizationPlan {
+        var plan = OrganizationPlan()
+        for item in items {
+            try Task.checkCancellation()
+            let url = URL(fileURLWithPath: item.id)
+            do {
+                guard let format = layout.format(at: item.id) else { throw ShelfError("格式不在标准目录中") }
+                let root = layout.root(format, user: true)
+                let sections: [String]
+                switch rule {
+                case .vendor:
+                    guard item.vendor != "未识别" else { throw ShelfError("请先确认厂商") }
+                    sections = [item.vendor]
+                case .kind:
+                    guard item.kind != .unknown else { throw ShelfError("请先确认类型") }
+                    sections = [item.kind.rawValue]
+                case .vendorAndKind:
+                    guard item.vendor != "未识别", item.kind != .unknown else { throw ShelfError("请先确认厂商和类型") }
+                    sections = [item.vendor, item.kind.rawValue]
+                }
+                let destination = sections.reduce(root.appendingPathComponent("PluginShelf")) { folder, section in
+                    folder.appendingPathComponent(Self.folderName(section))
+                }.appendingPathComponent(url.lastPathComponent)
+
+                if protected.contains(where: { $0 == "/" || $0 == item.id || below(item.id, $0) || below($0, item.id) ||
+                    $0 == destination.path || below(destination.path, $0) || below($0, destination.path) }) {
+                    throw ShelfError("路径受保护")
+                }
+                let identity = try Self.check(layout, from: url, to: destination, owners: owners)
+                plan.moves.append(OrganizationMove(original: item.id, destination: destination.path, identity: identity))
+            } catch is CancellationError { throw CancellationError() }
+            catch { plan.skipped.append(item.id + " · " + error.localizedDescription) }
+        }
+        let counts = Dictionary(grouping: plan.moves, by: { folded($0.destination) })
+        plan.moves = plan.moves.filter { move in
+            if counts[folded(move.destination), default: []].count == 1 { return true }
+            plan.skipped.append(move.original + " · 多个项目将占用同一目标路径")
+            return false
+        }
+        return plan
+    }
+
+    static func validatePaths(_ layout: Layout, from source: URL, to destination: URL) throws {
+        guard let format = layout.format(at: source.path), [.vst2, .vst3, .clap].contains(format),
+              source.deletingLastPathComponent().path == layout.root(format, user: true).path,
+              destination.lastPathComponent == source.lastPathComponent else {
+            throw ShelfError("仅支持整理当前用户的 VST2、VST3、CLAP 顶层插件包")
+        }
+        let base = layout.root(format, user: true).appendingPathComponent("PluginShelf").path
+        guard below(destination.path, base), !destination.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
+              !destination.path.contains("//"), !destination.path.contains("\0"),
+              (2...3).contains(destination.path.dropFirst(base.count).split(separator: "/").count) else { throw ShelfError("整理目标超出允许的目录") }
+    }
+
+    static func check(_ layout: Layout, from source: URL, to destination: URL,
+                      owners: (String) throws -> Set<String>) throws -> Identity {
+        try validatePaths(layout, from: source, to: destination)
+        try plainAncestors(source); try plainAncestors(destination)
+        let node = try Identity.read(source.path)
+        guard node.isDirectory else { throw ShelfError("只移动独立目录式插件包") }
+        let fm = FileManager.default
+        let info = plist(source.appendingPathComponent("Contents/Info.plist")) ?? [:]
+        let module = source.pathExtension.lowercased() == Format.vst3.suffix ? (vstModule(source) ?? [:]) : [:]
+        let metadata = CatalogMetadata(name: source.deletingPathExtension().lastPathComponent,
+            format: layout.format(at: source.path) ?? .vst3, info: info, module: module, fileCreated: nil)
+        guard let executable = info["CFBundleExecutable"] as? String,
+              !executable.isEmpty, !executable.contains("/"), executable != ".", executable != ".." else {
+            throw ShelfError("缺少插件包入口记录")
+        }
+        let executableURL = source.appendingPathComponent("Contents/MacOS").appendingPathComponent(executable)
+        try plainAncestors(executableURL)
+        guard try Identity.read(executableURL.path).isFile, fm.isExecutableFile(atPath: executableURL.path) else {
+            throw ShelfError("插件包入口无效")
+        }
+        let name = folded(source.deletingPathExtension().lastPathComponent)
+        guard metadata.vendor != "Acustica Audio", metadata.vendor != "Waves", !name.contains("waveshell") else {
+            throw ShelfError("厂商管理的组件或共享插件壳保留原位")
+        }
+        let siblings = try fm.contentsOfDirectory(atPath: source.deletingLastPathComponent().path)
+        let companionExtensions: Set<String> = ["n2v", "n2p", "xml", "n2s", "n2p2", "license", "dat", "bin", "assets", "resources", "data"]
+        let nameStem = name.split(whereSeparator: { $0.isWhitespace || $0 == "_" || $0 == "-" }).first.map(String.init) ?? name
+        guard !siblings.contains(where: { sibling in
+            guard sibling != source.lastPathComponent else { return false }
+            let filename = sibling as NSString
+            let stem = folded(filename.deletingPathExtension)
+            return stem == name || (companionExtensions.contains(filename.pathExtension.lowercased()) &&
+                (stem.hasPrefix(nameStem) || name.hasPrefix(stem)))
+        }) else { throw ShelfError("存在疑似配套文件，保留原位") }
+        guard try owners(source.path).isEmpty, try owners(executableURL.path).isEmpty else {
+            throw ShelfError("安装器登记过此插件，移动会导致收据路径过期")
+        }
+        do {
+            _ = try Identity.read(destination.path)
+            throw ShelfError("目标路径已存在")
+        } catch let error as POSIXError where error.code == .ENOENT { }
+        return node
+    }
+
+    private static func folderName(_ value: String) -> String {
+        let safe = value.components(separatedBy: CharacterSet(charactersIn: "/:\\").union(.controlCharacters))
+            .joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespacesAndNewlines))
+        return safe.isEmpty ? "其他" : String(safe.prefix(60))
+    }
+}

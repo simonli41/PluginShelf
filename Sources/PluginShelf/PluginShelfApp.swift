@@ -8,6 +8,8 @@ enum Launcher {
             let catalog = scan(Layout())
             print("PluginShelf · " + ProcessInfo.processInfo.operatingSystemVersionString)
             print("Plugins: \(catalog.plugins.count), scan warnings: \(catalog.warnings.count)")
+            print("Vendor metadata: \(catalog.plugins.filter { $0.metadata?.vendor != nil }.count)")
+            print("Type metadata: \(catalog.plugins.filter { ($0.metadata?.kind ?? .unknown) != .unknown }.count)")
             for warning in catalog.warnings { print(warning) }
         } else {
             PluginShelfApp.main()
@@ -23,7 +25,7 @@ struct PluginShelfApp: App {
                 .frame(minWidth: 890, minHeight: 560)
                 .task { if !model.inventoryReady { model.start() } }
         }
-        .defaultSize(width: 1120, height: 710)
+        .defaultSize(width: 1200, height: 735)
         .commands {
             CommandMenu("插件") {
                 Button("刷新插件库") { model.refresh() }.keyboardShortcut("r").disabled(model.busy != nil)
@@ -34,7 +36,7 @@ struct PluginShelfApp: App {
     }
 }
 
-private let accent = Color(red: 0.08, green: 0.48, blue: 0.43)
+let accent = Color(red: 0.08, green: 0.48, blue: 0.43)
 
 struct MainView: View {
     @EnvironmentObject var m: Model
@@ -74,8 +76,6 @@ struct MainView: View {
                         Text(subtitle).font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button { m.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                        .help("刷新（⌘R）").accessibilityLabel("刷新插件库").disabled(m.busy != nil)
                 }.padding(22)
                 Divider()
                 Group {
@@ -90,6 +90,12 @@ struct MainView: View {
                     Divider()
                     Button("查看 \(m.warnings.count) 条扫描提示") { warnings = true }.padding(8)
                 }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("刷新", systemImage: "arrow.clockwise") { m.refresh() }
+                    .help("刷新（⌘R）").disabled(m.busy != nil)
             }
         }
         .tint(accent)
@@ -110,6 +116,7 @@ struct MainView: View {
                     Button(trashAfter ? "确认卸载到废纸篓" : "移入恢复区") { m.stage(plan, finder: finder, trashAfter: trashAfter) }.disabled(plan.items.isEmpty).buttonStyle(.borderedProminent) }
             }.padding(24).frame(width: 600, height: 430).onAppear { trashAfter = false }
         }
+        .sheet(item: $m.organizePlan) { plan in OrganizationSheet(plan: plan).environmentObject(m) }
         .sheet(isPresented: $rules) { RulesView().environmentObject(m) }
         .sheet(isPresented: $warnings) { TextReport(title: "扫描提示", lines: m.warnings) }
         .alert("操作提示", isPresented: Binding(get: { m.message != nil }, set: { if !$0 { m.message = nil } })) {
@@ -120,58 +127,8 @@ struct MainView: View {
         switch m.page {
         case .library: return "\(m.inventory.plugins.count) 个插件文件  ·  \(Set(m.inventory.plugins.map(\.format)).count) 种已安装格式"
         case .receipts: return "按安装包检查插件、独立程序和关联文件"
-        case .vault: return "按批次恢复原位，或将暂存的文件移至废纸篓"
+        case .vault: return "恢复停用项、撤销目录整理或将暂存文件移至废纸篓"
         case .snapshots: return "查看安装前后新增、移除和变化的插件"
-        }
-    }
-}
-
-struct LibraryView: View {
-    @EnvironmentObject var m: Model
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                HStack { Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("搜索名称、标识或路径", text: $m.query).textFieldStyle(.plain)
-                }.padding(7).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 6))
-                Picker("格式", selection: $m.format) { Text("所有格式").tag(nil as Format?)
-                    ForEach(Format.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
-                }.fixedSize().labelsHidden()
-                Picker("位置", selection: $m.scope) { ForEach(["全部位置", "全机", "当前用户"], id: \.self) { Text($0) } }.fixedSize().labelsHidden()
-            }.padding(14)
-            Table(m.visible, selection: $m.selected) {
-                TableColumn("插件名称") { p in
-                    HStack { Image(systemName: m.locked(p.path) ? "lock.fill" : p.link ? "link" : "waveform").foregroundStyle(accent)
-                        Text(p.name).fontWeight(.medium) }
-                }.width(min: 150, ideal: 290)
-                TableColumn("格式") { p in Text(p.format.rawValue).font(.system(.caption, design: .monospaced)).fontWeight(.semibold) }.width(54)
-                TableColumn("版本", value: \.version).width(min: 55, ideal: 90)
-                TableColumn("位置", value: \.scope).width(70)
-            }.overlay {
-                if m.visible.isEmpty { ContentUnavailableView(m.inventoryReady ? "没有匹配的插件" : "正在读取插件", systemImage: "waveform",
-                    description: Text("可调整筛选条件，或安装本地插件后刷新。")) }
-            }
-            .contextMenu(forSelectionType: String.self) { ids in
-                if !ids.isEmpty {
-                    Button("在 Finder 中显示") { m.reveal(Array(ids)) }
-                    Button("保护所选路径") { m.protect(Array(ids), add: true) }
-                    Button("取消保护") { m.protect(Array(ids), add: false) }
-                }
-            } primaryAction: { ids in m.reveal(Array(ids)) }
-            Divider()
-            if let item = m.chosen.first, m.chosen.count == 1 {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.path).textSelection(.enabled)
-                    if !item.bundleID.isEmpty { Text(item.bundleID).foregroundStyle(.secondary).textSelection(.enabled) }
-                }.font(.caption).padding(.horizontal, 16).padding(.top, 10)
-            }
-            HStack {
-                Text("显示 \(m.visible.count) 项  ·  已选 \(m.chosen.count) 项").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("安装本地插件…") { m.install() }
-                Button("预览停用…") { m.previewLibrary() }.buttonStyle(.borderedProminent)
-                    .disabled(!m.chosen.contains { !m.locked($0.path) })
-            }.padding(14)
         }
     }
 }
@@ -242,9 +199,14 @@ struct HistoryView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack { Text(URL(fileURLWithPath: e.original).lastPathComponent).bold(); Spacer(); Text(e.state.rawValue).foregroundStyle(.secondary) }
                         Text(e.original).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        if let path = e.organizedPath, e.state == .organized {
+                            Text("→ " + path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
                         if !e.note.isEmpty { Text(e.note).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
                     }.padding(.vertical, 4).tag(e.id).contextMenu {
-                        if e.state == .stored {
+                        if e.state == .organized, let path = e.organizedPath {
+                            Button("查看整理后的位置") { m.reveal([path]) }
+                        } else if e.state == .stored {
                             Button("查看暂存文件") { m.reveal([Vault(m.layout).payload(batch.id, e).path]) }
                         } else if e.state == .trashed, let path = e.trashPath {
                             Button("在废纸篓中显示") { m.reveal([path]) }
@@ -254,17 +216,20 @@ struct HistoryView: View {
                     }
                 }
                 HStack {
-                    Button("全选可恢复项") { ids = Set(batch.entries.filter { $0.state == .stored }.map(\.id)) }
+                    Button("全选可恢复项") { ids = Set(batch.entries.filter { [.stored, .organized].contains($0.state) }.map(\.id)) }
                     Spacer()
                     Button("移至废纸篓…", role: .destructive) { confirm = true }.disabled(stored(batch).isEmpty)
-                    Button("恢复原位") { m.finish(batch, ids: stored(batch), trash: false, finder: finder) }
-                        .buttonStyle(.borderedProminent).disabled(stored(batch).isEmpty)
+                    Button("恢复原位") { m.finish(batch, ids: restorable(batch), trash: false, finder: finder) }
+                        .buttonStyle(.borderedProminent).disabled(restorable(batch).isEmpty)
                 }
             }.padding(14)
             .confirmationDialog("将选中的 \(stored(batch).count) 项移至 Finder 废纸篓？", isPresented: $confirm) {
                 Button("移至废纸篓", role: .destructive) { m.finish(batch, ids: stored(batch), trash: true, finder: false) }
             } message: { Text("此后由 Finder 管理这些文件。清空废纸篓后才能释放磁盘空间。") }
         } else { ContentUnavailableView("恢复区是空的", systemImage: "archivebox", description: Text("停用后的插件会按操作批次显示在这里。")) }
+    }
+    func restorable(_ b: Batch) -> Set<UUID> {
+        Set(b.entries.filter { ids.contains($0.id) && [.stored, .organized].contains($0.state) }.map(\.id))
     }
     func stored(_ b: Batch) -> Set<UUID> { Set(b.entries.filter { ids.contains($0.id) && $0.state == .stored }.map(\.id)) }
 }

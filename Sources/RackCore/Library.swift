@@ -56,6 +56,7 @@ public struct Plugin: Identifiable, Codable, Hashable, Sendable {
     public let bundleID: String
     public let modified: Date
     public let link: Bool
+    public var metadata: CatalogMetadata?
 }
 
 public struct Layout: Sendable {
@@ -136,15 +137,16 @@ public func scan(_ layout: Layout) -> Inventory {
                 }
                 walker.skipDescendants()
                 guard node.isDirectory || node.isFile || node.isLink else { continue }
-                var info: [String: Any] = [:]
-                if node.isDirectory {
-                    info = plist(url.appendingPathComponent("Contents/Info.plist")) ?? [:]
-                }
-                result.plugins.append(Plugin(path: url.path, name: url.deletingPathExtension().lastPathComponent,
+                let info = node.isDirectory ? (plist(url.appendingPathComponent("Contents/Info.plist")) ?? [:]) : [:]
+                let module = node.isDirectory && format == .vst3 ? (vstModule(url) ?? [:]) : [:]
+                let name = url.deletingPathExtension().lastPathComponent
+                let created = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
+                let metadata = CatalogMetadata(name: name, format: format, info: info, module: module, fileCreated: created)
+                result.plugins.append(Plugin(path: url.path, name: name,
                     format: format, scope: user ? "当前用户" : "全机",
-                    version: (info["CFBundleShortVersionString"] ?? info["CFBundleVersion"]) as? String ?? "—",
+                    version: (info["CFBundleShortVersionString"] ?? info["CFBundleVersion"]) as? String ?? (module["Version"] as? String ?? "—"),
                     bundleID: info["CFBundleIdentifier"] as? String ?? "",
-                    modified: Date(timeIntervalSince1970: Double(node.seconds) + Double(node.nanos) / 1e9), link: node.isLink))
+                    modified: Date(timeIntervalSince1970: Double(node.seconds) + Double(node.nanos) / 1e9), link: node.isLink, metadata: metadata))
             }
         }
     }
@@ -153,11 +155,24 @@ public func scan(_ layout: Layout) -> Inventory {
     return result
 }
 
-func plist(_ url: URL) -> [String: Any]? {
+private func metadataFile(_ url: URL) -> Data? {
     guard (try? plainAncestors(url)) != nil, let node = try? Identity.read(url.path), node.isFile,
           let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
           size.intValue <= 4 * 1024 * 1024, let data = try? Data(contentsOf: url) else { return nil }
+    return data
+}
+func plist(_ url: URL) -> [String: Any]? {
+    guard let data = metadataFile(url) else { return nil }
     return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+}
+func vstModule(_ url: URL) -> [String: Any]? {
+    for suffix in ["Contents/Resources/moduleinfo.json", "Contents/moduleinfo.json"] {
+        guard let data = metadataFile(url.appendingPathComponent(suffix)) else { continue }
+        if let value = (try? JSONSerialization.jsonObject(with: data, options: .json5Allowed)) as? [String: Any] {
+            return value
+        }
+    }
+    return nil
 }
 
 public struct Snapshot: Codable, Sendable {
@@ -171,7 +186,8 @@ public struct Snapshot: Codable, Sendable {
             switch (before[path], after[path]) {
             case (nil, .some): return "＋ 新增  " + path
             case (.some, nil): return "− 移除  " + path
-            case let (a?, b?) where a != b: return "≈ 变更  " + path + "  (" + a.version + " → " + b.version + ")"
+            case let (a?, b?) where a.name != b.name || a.format != b.format || a.scope != b.scope ||
+                a.version != b.version || a.bundleID != b.bundleID || a.modified != b.modified || a.link != b.link: return "≈ 变更  " + path + "  (" + a.version + " → " + b.version + ")"
             default: return nil
             }
         }

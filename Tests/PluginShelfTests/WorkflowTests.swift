@@ -26,11 +26,23 @@ private func settle(_ model: Model) async throws {
                            ("Glass Chorus", .vst3), ("Harbor EQ", .aax), ("Night Echo", .au), ("Room Tone", .vst2)] {
         let bundle = layout.root(format, user: true).appendingPathComponent(name + "." + format.suffix).appendingPathComponent("Contents")
         try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
-        let info = ["CFBundleIdentifier": "example." + name.replacingOccurrences(of: " ", with: ""), "CFBundleShortVersionString": "1.2.0"]
+        let vendor = name == "Copper Delay" ? "Desk Audio" : "Harbor DSP"
+        var info: [String: Any] = ["CFBundleIdentifier": "example." + name.replacingOccurrences(of: " ", with: ""),
+            "CFBundleShortVersionString": "1.2.0", "CFBundleVendor": vendor]
+        if format == .au {
+            info["AudioComponents"] = [["name": vendor + ": " + name, "type": name == "Night Echo" ? "aumu" : "aufx"]]
+        }
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: bundle.appendingPathComponent("Info.plist"))
     }
     model.start(); try await settle(model)
     #expect(model.visible.count == 8)
+    model.query = "vendor:\"Desk Audio\" type:fx"
+    #expect(model.visible.count == 2)
+    model.saveSearch("延迟效果")
+    model.clearSearch()
+    model.loadSearch(try #require(model.savedSearches.first))
+    #expect(model.visible.count == 2)
+    model.clearSearch()
     if let output = ProcessInfo.processInfo.environment["PLUGIN_SHELF_SCREENSHOT"] {
         _ = NSApplication.shared
         let host = NSHostingView(rootView: MainView().environmentObject(model).background(Color(nsColor: .windowBackgroundColor)).environment(\.controlActiveState, .key).environment(\.locale, Locale(identifier: "zh_CN")))

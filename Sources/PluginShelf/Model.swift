@@ -35,6 +35,14 @@ final class Model: ObservableObject {
     @Published var query = ""
     @Published var format: Format?
     @Published var scope = "全部位置"
+    @Published var catalogFilter = CatalogFilter()
+    @Published var catalogOrder = CatalogOrder.name
+    @Published var focusedFamily: String?
+    @Published var overrides: [String: CatalogOverride] = [:]
+    @Published var favorites = Set<String>()
+    @Published var savedSearches: [SavedSearch] = []
+    @Published var receiptDates: [String: Date] = [:]
+    @Published var organizePlan: OrganizationPlan?
     @Published var plan: Plan?
     @Published var message: String?
     @Published var busy: String?
@@ -49,11 +57,18 @@ final class Model: ObservableObject {
     private var detailsTask: Task<Void, Never>?
     private var operationID = UUID()
     private var activeTask: Task<Void, Never>?
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     init(layout: RackCore.Layout = Layout(), defaults: UserDefaults = .standard) {
         self.layout = layout; self.defaults = defaults
         filters = Set(defaults.stringArray(forKey: "protectedPaths") ?? [])
         ignored = Set(defaults.stringArray(forKey: "ignoredReceipts") ?? [])
+        favorites = Set(defaults.stringArray(forKey: "catalogFavorites") ?? [])
+        if let data = defaults.data(forKey: "catalogOverrides") {
+            overrides = (try? JSONDecoder().decode([String: CatalogOverride].self, from: data)) ?? [:]
+        }
+        if let data = defaults.data(forKey: "catalogSavedSearches") {
+            savedSearches = (try? JSONDecoder().decode([SavedSearch].self, from: data)) ?? []
+        }
     }
     func ignore(_ id: String, value: Bool) {
         if value { ignored.insert(id); if selectedPackage == id { selectedPackage = nil } }
@@ -66,12 +81,7 @@ final class Model: ObservableObject {
         panel.prompt = "保护所选路径"
         if panel.runModal() == .OK { protect(panel.urls.map(\.path), add: true) }
     }
-    var visible: [Plugin] {
-        inventory.plugins.filter { item in
-            (format == nil || format == item.format) && (scope == "全部位置" || item.scope == scope) &&
-            (query.isEmpty || [item.name, item.path, item.bundleID].contains { $0.localizedCaseInsensitiveContains(query) })
-        }
-    }
+    var visible: [Plugin] { visibleCatalog.map(\.plugin) }
     var chosen: [Plugin] { visible.filter { selected.contains($0.path) } }
     var differences: [String] { baseline.map { Snapshot(inventory.plugins).changes(from: $0) } ?? [] }
     func protect(_ paths: [String], add: Bool) {
@@ -99,7 +109,7 @@ final class Model: ObservableObject {
             self.inventory = inventory; self.inventoryReady = true
             self.selected.formIntersection(inventory.plugins.map(\.id))
             (self.history, self.historyWarnings) = try await Task.detached { try Vault(layout).readHistory() }.value
-            if self.page == .receipts { self.loadReceipts() }
+            self.loadReceipts()
         }
     }
     func loadReceipts() {
@@ -116,6 +126,11 @@ final class Model: ObservableObject {
                 let (rows, warnings) = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
                 receipts = rows; receiptWarnings = warnings; receiptReady = true
+                receiptDates = [:]
+                for row in rows {
+                    guard let date = row.date else { continue }
+                    for path in row.plugins { receiptDates[path] = max(receiptDates[path] ?? date, date) }
+                }
             } catch { if Task.isCancelled { return }; message = error.localizedDescription }
             scanningReceipts = false
         }
@@ -137,6 +152,32 @@ final class Model: ObservableObject {
             let items = try chosen.filter { !locked($0.path) }.map { try Candidate($0.path) }
             makePlan(items, receipt: false)
         } catch { message = "预览失败，请刷新插件库。\n" + error.localizedDescription }
+    }
+    func previewOrganization(_ rule: OrganizationRule) {
+        let catalog = visibleCatalog.filter { selected.contains($0.id) }
+        let protected = filters
+        run("正在检查插件目录") { [layout] in
+            self.organizePlan = try await Task.detached {
+                try Organizer(layout).plan(catalog, rule: rule, protected: protected)
+            }.value
+        }
+    }
+    func organize(_ plan: OrganizationPlan) {
+        organizePlan = nil
+        run("正在整理插件目录") { [layout] in
+            let result = try await Task.detached { try Vault(layout).organize(plan) }.value
+            for entry in result.entries where entry.state == .organized {
+                if let destination = entry.organizedPath { self.transferCatalogSettings(from: entry.original, to: destination) }
+            }
+            self.scanAfterOperation(result)
+        }
+    }
+    private func transferCatalogSettings(from old: String, to new: String) {
+        if let value = overrides.removeValue(forKey: old) { applyOverride(value, path: new) }
+        if favorites.remove(old) != nil {
+            favorites.insert(new)
+            defaults.set(favorites.sorted(), forKey: "catalogFavorites")
+        }
     }
     func prepareForget() {
         guard let receipt = receipts.first(where: { $0.id == selectedPackage }) else { return }
@@ -186,6 +227,9 @@ final class Model: ObservableObject {
     func finish(_ batch: Batch, ids: Set<UUID>, trash: Bool, finder: Bool) {
         run(trash ? "正在移至废纸篓" : "正在恢复原始路径") { [layout] in
             let result = try await Task.detached { try Vault(layout).finish(batch.id, entries: ids, trash: trash, finder: finder) }.value
+            for entry in result.entries where ids.contains(entry.id) && entry.state == .restored {
+                if let destination = entry.organizedPath { self.transferCatalogSettings(from: destination, to: entry.original) }
+            }
             self.scanAfterOperation(result)
         }
     }
