@@ -222,34 +222,43 @@ struct LibraryView: View {
         Table(rows, selection: $m.selected) {
             TableColumn(Text("插件").shelfType(.label)) { item in
                 let kind = colors.kind(item.kind)
+                let selected = m.selected.contains(item.id)
                 let symbol = m.locked(item.id) ? "lock.fill" : item.favorite ? "star.fill" : item.plugin.link ? "link" : kind.symbol
                 HStack(spacing: 9) {
                     ShelfSymbol(name: symbol, fill: kind.fill, ink: kind.ink, size: 26)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.plugin.name).shelfType(.body, weight: .medium).lineLimit(1)
                         if let variant = item.variant, (families[item.familyKey]?.count ?? 0) > 1 {
-                            Text(variant).shelfType(.supporting).foregroundStyle(ShelfRowSecondary()).lineLimit(1)
+                            Text(variant).shelfType(.supporting)
+                                .foregroundStyle(colors.rowInk(selected: selected, secondary: true)).lineLimit(1)
                         }
                     }
-                }.padding(.vertical, 2).help(item.plugin.name)
+                }
+                .padding(.vertical, 2)
+                .help(item.plugin.name)
+                .modifier(ShelfRowSelection(selected: selected))
             }.width(min: 130, ideal: compact ? 148 : 210)
             TableColumn(Text("厂商").shelfType(.label)) { item in
-                Text(item.vendor).shelfType(.body).foregroundStyle(ShelfRowSecondary()).lineLimit(1)
+                Text(item.vendor).shelfType(.body).lineLimit(1)
                     .help([item.vendor, item.vendorSource?.label].compactMap { $0 }.joined(separator: " · "))
+                    .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id), secondary: true))
             }.width(min: 65, ideal: compact ? 82 : 112)
             TableColumn(Text("类型").shelfType(.label)) { item in
                 Text(item.kind.rawValue).shelfType(.label).lineLimit(1).help(item.kind.rawValue)
+                    .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id)))
             }.width(min: 52, ideal: compact ? 54 : 64)
             TableColumn(Text("格式").shelfType(.label)) { item in
                 Text(item.plugin.format.rawValue).shelfType(.data, weight: .medium)
-                    .foregroundStyle(ShelfRowSecondary())
+                    .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id), secondary: true))
             }.width(compact ? 43 : 51)
             TableColumn(Text("版本").shelfType(.label)) { item in
                 Text(item.plugin.version).shelfType(.label).monospacedDigit().lineLimit(1).help(item.plugin.version)
+                    .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id)))
             }.width(min: 42, ideal: compact ? 46 : 57)
             TableColumn(Text("日期").shelfType(.label)) { item in
                 Text(item.date?.formatted(date: .numeric, time: .omitted) ?? "—")
-                    .shelfType(.label).monospacedDigit().foregroundStyle(ShelfRowSecondary()).help(item.dateSource)
+                    .shelfType(.label).monospacedDigit().help(item.dateSource)
+                    .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id), secondary: true))
             }.width(min: 74, ideal: 83)
         }
         .tableStyle(.inset)

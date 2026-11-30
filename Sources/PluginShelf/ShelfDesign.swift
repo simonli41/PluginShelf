@@ -37,6 +37,10 @@ struct ShelfColors {
     var onTertiaryContainer: Color { tone(0x2C4924, 0xD2EBC2) }
     var roseContainer: Color { tone(0xF1D6E8, 0x4B3049) }
     var onRoseContainer: Color { tone(0x57334C, 0xF7D0E8) }
+    var sidebarSelection: Color { dark ? primaryContainer : secondaryContainer }
+    var onSidebarSelection: Color { dark ? onPrimaryContainer : onSecondaryContainer }
+    var rowSelection: Color { tone(0xCCE9DC, 0x214D43) }
+    var onRowSelection: Color { tone(0x163B36, 0xDDF6EB) }
     var error: Color { tone(0x992E46, 0xFFAFBE) }
     var onError: Color { tone(0xFFFFFF, 0x560B29) }
     var errorContainer: Color { tone(0xFFE3E7, 0x552A3B) }
@@ -47,6 +51,11 @@ struct ShelfColors {
     var brandScreen: Color { tone(0x162A31, 0x13252C) }
     var brandPulse: Color { tone(0xFDAA00, 0xFFC064) }
     var brandDial: Color { tone(0x08798D, 0x08798D) }
+
+    func rowInk(selected: Bool, secondary: Bool = false) -> Color {
+        if selected { return onRowSelection }
+        return secondary ? muted : ink
+    }
 
     func kind(_ kind: PluginKind) -> (fill: Color, ink: Color, symbol: String) {
         switch kind {
@@ -218,7 +227,7 @@ struct ShelfChoices<Value: Hashable>: View {
                                                bottomLeadingRadius: selected || leading ? 17 : 6,
                                                bottomTrailingRadius: selected || trailing ? 17 : 6,
                                                topTrailingRadius: selected || trailing ? 17 : 6)
-            let ink = selected ? colors.onPrimaryContainer : colors.muted
+            let ink = selected ? colors.onRowSelection : colors.muted
             return HStack(spacing: 5) {
                 if selected {
                     Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
@@ -231,7 +240,7 @@ struct ShelfChoices<Value: Hashable>: View {
             .padding(.horizontal, 11)
             .frame(minWidth: ShelfMetrics.compactHeight, minHeight: ShelfMetrics.compactHeight)
             .background {
-                shape.fill(selected ? colors.primaryContainer : colors.container)
+                shape.fill(selected ? colors.rowSelection : colors.container)
                 shape.fill(ink.opacity(configuration.isPressed ? 0.12 : (hovered ? 0.08 : 0)))
                 shape.strokeBorder(colors.controlOutline, lineWidth: colors.controlBorderWidth)
             }

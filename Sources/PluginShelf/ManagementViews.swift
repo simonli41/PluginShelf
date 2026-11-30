@@ -57,6 +57,7 @@ struct ReceiptView: View {
                 ShelfEmptyState(title: find.isEmpty ? "没有可显示的收据" : "没有匹配的收据", symbol: "doc.text.magnifyingglass")
             } else {
                 List(receipts, selection: $m.selectedPackage) { receipt in
+                    let selected = m.selectedPackage == receipt.id
                     HStack(alignment: .top, spacing: 8) {
                         ShelfSymbol(name: "shippingbox", fill: colors.secondaryContainer,
                                     ink: colors.onSecondaryContainer, size: 28)
@@ -65,10 +66,11 @@ struct ReceiptView: View {
                             Text([receipt.version, receipt.date?.formatted(date: .numeric, time: .omitted),
                                   "\(receipt.plugins.count) 个插件"].compactMap { $0 }.filter { !$0.isEmpty }
                                 .joined(separator: " · "))
-                                .shelfType(.supporting).foregroundStyle(ShelfRowSecondary())
+                                .shelfType(.supporting).foregroundStyle(colors.rowInk(selected: selected, secondary: true))
                         }
                     }
                     .padding(.vertical, 4)
+                    .modifier(ShelfRowSelection(selected: selected))
                     .tag(receipt.id)
                     .contextMenu { Button("忽略这张收据") { m.ignore(receipt.id, value: true) } }
                 }
@@ -198,6 +200,8 @@ struct HistoryView: View {
 
     private func historyRow(_ entry: Entry) -> some View {
         let tone = status(entry.state)
+        let selected = ids.contains(entry.id)
+        let secondary = colors.rowInk(selected: selected, secondary: true)
         return HStack(alignment: .top, spacing: 11) {
             ShelfSymbol(name: tone.symbol, fill: tone.fill, ink: tone.ink)
             VStack(alignment: .leading, spacing: 5) {
@@ -207,17 +211,19 @@ struct HistoryView: View {
                     Spacer()
                     ShelfBadge(title: entry.state.rawValue, fill: tone.fill, ink: tone.ink)
                 }
-                Text(m.displayPath(entry.original)).shelfType(.supporting).foregroundStyle(ShelfRowSecondary())
+                Text(m.displayPath(entry.original)).shelfType(.supporting).foregroundStyle(secondary)
                     .help(entry.original).textSelection(.enabled)
                 if let path = entry.organizedPath, entry.state == .organized {
-                    Text("→ " + m.displayPath(path)).shelfType(.supporting).foregroundStyle(ShelfRowSecondary())
+                    Text("→ " + m.displayPath(path)).shelfType(.supporting).foregroundStyle(secondary)
                         .help(path).textSelection(.enabled)
                 }
                 if !entry.note.isEmpty {
                     Text(entry.note).shelfType(.supporting).foregroundStyle(colors.error).textSelection(.enabled)
                 }
             }
-        }.padding(.vertical, 5)
+        }
+        .padding(.vertical, 5)
+        .modifier(ShelfRowSelection(selected: selected))
     }
 
     private func status(_ state: Entry.State) -> (symbol: String, fill: Color, ink: Color) {

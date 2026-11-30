@@ -2,13 +2,13 @@
 
 PluginShelf 帮你回答三个问题：这台 Mac 装了哪些插件？这个安装包装了哪些文件？今天试装的东西，明天怎样撤回？它提供简体中文原生界面，可以按格式批量停用插件、查看 Installer 收据，也可以把暂存的旧版本恢复到原路径。
 
-**最低部署版本为 macOS 15.0。** 0.4.6 在 macOS 15.5、Apple Silicon 上构建并验证。此前 GitHub Actions 曾在 macOS 15.8.2 和 27.0.1 上验证旧版通用 App。 [历史运行记录](https://github.com/simonli41/PluginShelf/actions/runs/46352454508)
+**最低部署版本为 macOS 15.0。** 0.4.7 在 macOS 15.5、Apple Silicon 上构建并验证。此前 GitHub Actions 曾在 macOS 15.8.2 和 27.0.1 上验证旧版通用 App。 [历史运行记录](https://github.com/simonli41/PluginShelf/actions/runs/46352454508)
 
 ![PluginShelf 的 Material 3 Expressive 插件库，显示连接式格式筛选、表格和停靠详情](docs/plugin-library.png)
 
 图中是用虚构插件生成的实际应用界面。
 
-## 0.4.6 Material 3 Expressive 本机预览
+## 0.4.7 Material 3 Expressive 本机预览
 
 插件库、安装收据、恢复区、清单对比和应用内弹窗使用统一的字级和组件。浅色用冰青与琥珀，深色用墨蓝与暖橙。插件详情默认停靠在列表右侧，通过详情按钮显示或隐藏。按 **⌘F** 从任一页面回到插件搜索。 [设计研究和规格](docs/material-design.md)
 
@@ -23,6 +23,8 @@ PluginShelf 帮你回答三个问题：这台 Mac 装了哪些插件？这个安
 0.4.5 从色卡照片取色，设计浅色和深色两套配色。工具栏「外观」支持浅色、深色和跟随系统，并记住上次选择。侧栏各项统一字重，控件与卡片使用 1.5 pt 普通描边。App 图标采用原创的拉丝银色机架、琥珀波形和青色旋钮，按 macOS 标准尺寸分别绘制。 [外观与图标规格](docs/material-design.md)
 
 0.4.6 在最窄窗口也将插件详情停靠在列表右侧。详情栏随可用宽度收窄，列表可横向滚动到版本和日期列。
+
+0.4.7 为左侧导航、可选列表和格式筛选应用主题选中底色。浅色用琥珀和薄荷绿，深色用暖棕和墨绿。
 
 ## 快速开始
 

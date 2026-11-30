@@ -178,17 +178,10 @@ struct MainView: View {
     }
 
     private func destination(_ page: Page) -> some View {
-        Label {
-            Text(page.rawValue)
-        } icon: {
-            if #available(macOS 26, *) { Image(systemName: page.symbol) }
-            else {
-                Image(systemName: page.symbol)
-                    .foregroundStyle(ShelfRowSecondary())
-            }
-        }
-        .shelfType(.control, weight: .medium)
-        .padding(.vertical, 6)
+        Label(page.rawValue, systemImage: page.symbol)
+            .shelfType(.control, weight: .medium)
+            .padding(.vertical, 6)
+            .modifier(ShelfRowSelection(selected: m.page == page, sidebar: true))
     }
 
     private var subtitle: String {
