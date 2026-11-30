@@ -101,8 +101,9 @@ struct MainView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(m.page.rawValue).font(.system(size: 29, weight: .semibold)).tracking(-0.6)
                         Text(subtitle).font(.callout).foregroundStyle(palette.muted)
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 18)
-                    Divider()
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 14)
+                        .background { ShelfMetalFace(finish: palette.metal) }
+                        .padding(.horizontal, 17).padding(.top, 13).padding(.bottom, 5)
                 }
                 Group {
                     switch m.page {

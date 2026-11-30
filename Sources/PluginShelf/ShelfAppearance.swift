@@ -32,8 +32,7 @@ struct ShelfPalette {
     var canvas: Color { dark ? Color(hex: 0x26221E) : Color(hex: 0xE2D9CB) }
     var panel: Color { dark ? Color(hex: 0x302A25) : Color(hex: 0xF7F1E6) }
     var inset: Color { dark ? Color(hex: 0x211D1A) : Color(hex: 0xE9DFCE) }
-    var plateTop: Color { dark ? Color(hex: 0x3D3630) : Color(hex: 0xF9F3E8) }
-    var plateBottom: Color { dark ? Color(hex: 0x2B2521) : Color(hex: 0xE7DBCA) }
+    var metal: ShelfMetalFinish { dark ? .blackened : .aluminum }
     var bezel: Color { dark ? Color(hex: 0x575044) : Color(hex: 0xB6A58C) }
     var ink: Color { dark ? Color(hex: 0xF0E5D4) : Color(hex: 0x30271F) }
     var muted: Color { dark ? Color(hex: 0xBDB2A3) : Color(hex: 0x675A4C) }
@@ -64,25 +63,9 @@ struct ShelfPalette {
     }
 }
 
-private extension Color {
+extension Color {
     init(hex: UInt32) {
         self.init(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255)
-    }
-}
-
-struct ShelfPlate: View {
-    let palette: ShelfPalette
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 5)
-        shape.fill(LinearGradient(colors: [palette.plateTop, palette.plateBottom], startPoint: .top, endPoint: .bottom))
-            .overlay {
-                shape.strokeBorder(palette.bezel)
-            }
-            .overlay {
-                shape.inset(by: 1).strokeBorder(.white.opacity(palette.dark ? 0.09 : 0.48))
-            }
-            .shadow(color: .black.opacity(0.10), radius: 1, y: 1)
     }
 }
 
@@ -124,12 +107,7 @@ struct ShelfMark: View {
             }
         }
         .frame(width: 33, height: 33)
-        .background {
-            RoundedRectangle(cornerRadius: 5).fill(LinearGradient(colors: [Color(hex: 0xE5C697), Color(hex: 0xB58F62)],
-                                                                    startPoint: .top, endPoint: .bottom))
-        }
-        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Color(hex: 0xF2D7AA).opacity(0.5)) }
-        .shadow(color: .black.opacity(0.35), radius: 1, y: 1)
+        .background { ShelfMetalFace(finish: .brass) }
         .accessibilityHidden(true)
     }
 }
@@ -146,32 +124,16 @@ struct ShelfKeyStyle: ButtonStyle {
         let locked = !isEnabled
         let pressed = configuration.isPressed || active
         let brass = prominent && !locked
-        let fill = face(palette, pressed: pressed, brass: brass)
-        let shape = RoundedRectangle(cornerRadius: 4)
         configuration.label
             .font(.system(size: prominent ? 12 : 11, weight: prominent ? .semibold : .medium))
             .foregroundStyle(locked ? palette.muted : brass ? palette.brassInk : palette.ink)
             .padding(.horizontal, prominent ? 13 : 8)
             .frame(height: prominent ? 31 : 25)
             .background {
-                shape.fill(fill)
-                    .overlay { shape.strokeBorder(brass ? Color(hex: 0xA57F55) : palette.bezel) }
-                    .overlay { shape.inset(by: 1).strokeBorder(.white.opacity(pressed ? 0.06 : 0.27)) }
-                    .shadow(color: .black.opacity(pressed || locked ? 0 : 0.16), radius: 1, y: 1)
+                ShelfMetalFace(finish: brass ? .brass : palette.metal, radius: 4, recessed: pressed || locked)
             }
+            .offset(y: configuration.isPressed ? 0.7 : 0)
             .opacity(locked ? 0.62 : 1)
-    }
-
-    private func face(_ palette: ShelfPalette, pressed: Bool, brass: Bool) -> LinearGradient {
-        let colors: [Color]
-        if brass {
-            colors = [Color(hex: 0xE3C49A), Color(hex: 0xB89163)]
-        } else if pressed {
-            colors = [palette.inset, palette.plateBottom]
-        } else {
-            colors = [palette.plateTop, palette.plateBottom]
-        }
-        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
     }
 }
 

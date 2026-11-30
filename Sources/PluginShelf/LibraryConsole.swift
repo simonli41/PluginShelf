@@ -27,8 +27,12 @@ struct LibraryView: View {
         GeometryReader { geometry in
             let roomForInspector = geometry.size.width >= 930
             VStack(spacing: 12) {
-                header(catalog)
-                commandDeck(catalog, roomForInspector: roomForInspector, selected: selected, families: families)
+                VStack(spacing: 0) {
+                    header(catalog)
+                    Rectangle().fill(palette.bezel.opacity(0.72)).frame(height: 1)
+                    commandDeck(catalog, roomForInspector: roomForInspector, selected: selected, families: families)
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                }.background { ShelfMetalFace(finish: palette.metal) }
                 HStack(alignment: .top, spacing: 12) {
                     catalogTable(rows, families: families)
                     if roomForInspector && showInspector {
@@ -75,8 +79,7 @@ struct LibraryView: View {
             scopeKey("待分类", symbol: "tag", active: m.catalogFilter.kind == .unknown) {
                 m.catalogFilter.kind = m.catalogFilter.kind == .unknown ? nil : .unknown
             }
-        }.padding(.horizontal, 14).padding(.vertical, 11)
-            .background { ShelfPlate(palette: palette) }
+        }.padding(.horizontal, 14).padding(.vertical, 10)
     }
 
     private func scopeKey(_ title: String, symbol: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -147,6 +150,7 @@ struct LibraryView: View {
             }
         }.frame(minWidth: 150).padding(.horizontal, 10).frame(height: 32)
             .background(palette.inset, in: .rect(cornerRadius: 4))
+            .modifier(ShelfRecess(palette: palette, radius: 4))
             .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(searchFocused ? palette.accent : palette.bezel) }
     }
 
@@ -300,8 +304,7 @@ struct LibraryView: View {
         .alternatingRowBackgrounds(.disabled)
         .scrollContentBackground(.hidden)
         .background(palette.panel, in: .rect(cornerRadius: 5))
-        .clipShape(.rect(cornerRadius: 5))
-        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(palette.bezel).allowsHitTesting(false) }
+        .modifier(ShelfRecess(palette: palette))
         .overlay {
             if rows.isEmpty {
                 if !m.inventoryReady {
@@ -353,7 +356,9 @@ struct LibraryView: View {
                 .help("安装本地插件（⌘O）")
             Button("预览停用…", systemImage: "pause.circle") { m.previewLibrary() }
                 .buttonStyle(ShelfKeyStyle(prominent: true)).disabled(!selected.contains { !m.locked($0.id) })
-        }.fixedSize(horizontal: false, vertical: true)
+        }.padding(.horizontal, 10).padding(.vertical, 5)
+            .background { ShelfMetalFace(finish: palette.metal) }
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func organizationMenu(disabled: Bool) -> some View {

@@ -26,7 +26,8 @@ struct LibraryInspector: View {
                         Image(systemName: item.favorite ? "star.fill" : "star").foregroundStyle(palette.accent)
                     }.buttonStyle(.plain).accessibilityLabel(item.favorite ? "取消收藏" : "加入收藏")
                 }
-            }.foregroundStyle(palette.muted).padding(.horizontal, 12).frame(height: 34)
+            }.foregroundStyle(palette.ink).padding(.horizontal, 12).frame(height: 34)
+                .background { ShelfMetalFace(finish: palette.metal, radius: 3) }
             Divider()
             if selected.isEmpty {
                 ContentUnavailableView("选择插件查看详情", systemImage: "slider.horizontal.3")
@@ -41,8 +42,7 @@ struct LibraryInspector: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(palette.panel, in: .rect(cornerRadius: 5))
-        .clipShape(.rect(cornerRadius: 5))
-        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(palette.bezel).allowsHitTesting(false) }
+        .modifier(ShelfRecess(palette: palette))
     }
 
     @ViewBuilder private func individual(_ item: CatalogItem) -> some View {
