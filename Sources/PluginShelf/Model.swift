@@ -33,6 +33,7 @@ final class Model: ObservableObject {
     @Published var packageSelection = Set<String>()
     @Published var selected = Set<String>()
     @Published var query = ""
+    @Published var librarySearchRequest: UUID?
     @Published var format: Format?
     @Published var scope = "全部位置"
     @Published var catalogFilter = CatalogFilter()
@@ -83,7 +84,11 @@ final class Model: ObservableObject {
     }
     var visible: [Plugin] { visibleCatalog.map(\.plugin) }
     var chosen: [Plugin] { visible.filter { selected.contains($0.path) } }
-    var differences: [String] { baseline.map { Snapshot(inventory.plugins).changes(from: $0) } ?? [] }
+    var differences: [Snapshot.Change] { baseline.map { Snapshot(inventory.plugins).changeEntries(from: $0) } ?? [] }
+    func displayPath(_ path: String) -> String {
+        let userLibrary = layout.libraries[0].path
+        return path.hasPrefix(userLibrary + "/") ? "~/Library" + path.dropFirst(userLibrary.count) : path
+    }
     func protect(_ paths: [String], add: Bool) {
         if add { filters.formUnion(paths) } else { filters.subtract(paths) }
         defaults.set(Array(filters).sorted(), forKey: "protectedPaths")

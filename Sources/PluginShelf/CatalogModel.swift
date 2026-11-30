@@ -52,15 +52,26 @@ extension Model {
         }
     }
 
-    var visibleCatalog: [CatalogItem] {
-        let all = catalog
+    var visibleCatalog: [CatalogItem] { visibleCatalog(in: catalog) }
+
+    var hasCatalogFilters: Bool {
+        !query.isEmpty || format != nil || scope != "全部位置" || catalogFilter != CatalogFilter() || focusedFamily != nil
+    }
+
+    func focusLibrarySearch() {
+        page = .library
+        librarySearchRequest = UUID()
+    }
+
+    func visibleCatalog(in all: [CatalogItem]) -> [CatalogItem] {
         let counts = Dictionary(grouping: all, by: \.familyKey).mapValues(\.count)
         let search = CatalogQuery(query)
+        let vendor = catalogFilter.vendor.map(VendorCatalog.canonicalName)
         let now = Date()
         return all.filter { item in
             (format == nil || format == item.plugin.format) &&
             (scope == "全部位置" || item.plugin.scope == scope) &&
-            (catalogFilter.vendor == nil || catalogFilter.vendor == item.vendor) &&
+            (vendor == nil || vendor == VendorCatalog.canonicalName(item.vendor)) &&
             (catalogFilter.kind == nil || catalogFilter.kind == item.kind ||
                 (item.kind == .mixed && [.effect, .instrument].contains(catalogFilter.kind))) &&
             (!catalogFilter.receiptOnly || item.receiptDate != nil) &&

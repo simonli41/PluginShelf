@@ -1,8 +1,38 @@
+import AppKit
 import Foundation
 import SwiftUI
 import Testing
-import RackCore
+@testable import RackCore
 @testable import PluginShelf
+
+@Test func prefersInstalledSmartisanFaces() {
+    let names: Set<String> = ["SmartisanCompactCNS-Regular", "SmartisanCompactCNS-Medium", "SmartisanCompactCNS-Bold",
+                              "PingFangSC-Regular", "PingFangSC-Medium", "PingFangSC-Semibold"]
+    #expect(ShelfTypeface.postScriptName(for: .regular, in: names) == "SmartisanCompactCNS-Regular")
+    #expect(ShelfTypeface.postScriptName(for: .medium, in: names) == "SmartisanCompactCNS-Medium")
+    #expect(ShelfTypeface.postScriptName(for: .bold, in: names) == "SmartisanCompactCNS-Bold")
+    #expect(ShelfTypeface.postScriptName(for: .bold, in: ["SmartisanCompact-Regular", "PingFangSC-Semibold"]) == "SmartisanCompact-Regular")
+    #expect(ShelfTypeface.postScriptName(for: .bold, in: ["PingFangSC-Semibold"]) == "PingFangSC-Semibold")
+    #expect(ShelfTypeface.postScriptName(for: .regular, in: []) == nil)
+    if ProcessInfo.processInfo.environment["PLUGIN_SHELF_EXPECT_SMARTISAN"] == "1" {
+        #expect(ShelfTypeface.postScriptName(for: .regular) == "SmartisanCompactCNS-Regular")
+        #expect(ShelfTypeface.postScriptName(for: .medium) == "SmartisanCompactCNS-Medium")
+        #expect(ShelfTypeface.postScriptName(for: .bold) == "SmartisanCompactCNS-Bold")
+    }
+}
+
+@MainActor @Test func appearanceOverridesNativeThemeAndReturnsToSystem() {
+    let app = NSApplication.shared
+    let previous = app.appearance
+    defer { app.appearance = previous }
+
+    ShelfAppearance.dark.apply()
+    #expect(app.appearance?.name == .darkAqua && ShelfAppearance.dark.colorScheme == .dark)
+    ShelfAppearance.light.apply()
+    #expect(app.appearance?.name == .aqua && ShelfAppearance.light.colorScheme == .light)
+    ShelfAppearance.system.apply()
+    #expect(app.appearance == nil && ShelfAppearance.system.colorScheme == nil)
+}
 
 @MainActor
 private func settle(_ model: Model) async throws {
@@ -43,21 +73,14 @@ private func settle(_ model: Model) async throws {
     model.loadSearch(try #require(model.savedSearches.first))
     #expect(model.visible.count == 2)
     model.clearSearch()
-    if let output = ProcessInfo.processInfo.environment["PLUGIN_SHELF_SCREENSHOT"] {
-        _ = NSApplication.shared
-        let host = NSHostingView(rootView: MainView().environmentObject(model).background(Color(nsColor: .windowBackgroundColor)).environment(\.controlActiveState, .key).environment(\.locale, Locale(identifier: "zh_CN")))
-        let rect = NSRect(x: 0, y: 0, width: 1040, height: 580)
-        let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.title = "PluginShelf"
-        window.contentView = host
-        window.makeKeyAndOrderFront(nil)
-        try await Task.sleep(nanoseconds: 750_000_000)
-        host.layoutSubtreeIfNeeded()
-        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        let data = try #require(rep.representation(using: .png, properties: [:]))
-        try data.write(to: URL(fileURLWithPath: output))
-        window.orderOut(nil)
+    model.page = .snapshots
+    model.focusLibrarySearch()
+    #expect(model.page == .library && model.librarySearchRequest != nil)
+    model.librarySearchRequest = nil
+    let environment = ProcessInfo.processInfo.environment
+    let previews = environment["PLUGIN_SHELF_PREVIEW_DIRECTORY"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    if previews != nil || environment["PLUGIN_SHELF_SCREENSHOT"] != nil {
+        try await renderLibraryPreviews(from: model, defaults: defaults, directory: previews, legacyPath: environment["PLUGIN_SHELF_SCREENSHOT"])
     }
     model.record(); model.query = "Copper"; model.format = .vst3
     let plugin = try #require(model.visible.first)
@@ -67,10 +90,76 @@ private func settle(_ model: Model) async throws {
     model.protect([plugin.path], add: false); model.previewLibrary(); try await settle(model)
     let plan = try #require(model.plan)
     #expect(plan.items.count == 1)
+    if let previews {
+        try await render(DeactivationSheet(plan: plan, finder: false).environmentObject(model), defaults: defaults,
+                         in: previews.appendingPathComponent("deactivate.png"), width: 670, height: 508)
+    }
     model.stage(plan, finder: false); try await settle(model)
     let batch = try #require(model.history.first)
     #expect(model.page == .vault && model.differences.count == 1)
+    if let previews {
+        try await render(MainView().environmentObject(model), defaults: defaults, in: previews.appendingPathComponent("vault.png"))
+        model.page = .snapshots
+        try await render(MainView().environmentObject(model), defaults: defaults, in: previews.appendingPathComponent("snapshots.png"))
+        model.page = .vault
+    }
     model.finish(batch, ids: Set(batch.entries.map(\.id)), trash: false, finder: false)
     try await settle(model)
     #expect(model.visible.count == 1 && model.differences.isEmpty)
+}
+
+@MainActor
+private func renderLibraryPreviews(from model: Model, defaults: UserDefaults, directory: URL?, legacyPath: String?) async throws {
+    let preview = Model(layout: model.layout, defaults: defaults)
+    preview.inventory = model.inventory
+    preview.inventoryReady = true
+    preview.receiptReady = true
+    defaults.set(true, forKey: "shelfInspector")
+    let delays = preview.catalog.filter { $0.plugin.name == "Copper Delay" }
+    let selected = try #require(delays.first { $0.plugin.format == .vst3 })
+    preview.selected = [selected.id]
+    preview.favorites.insert(selected.id)
+
+    if let legacyPath {
+        try await render(MainView().environmentObject(preview), defaults: defaults, in: URL(fileURLWithPath: legacyPath))
+    }
+    if let directory {
+        try await render(MainView().environmentObject(preview), defaults: defaults, in: directory.appendingPathComponent("library.png"))
+        try await render(MainView().environmentObject(preview), defaults: defaults, in: directory.appendingPathComponent("dark.png"), dark: true)
+        try await render(MainView().environmentObject(preview), defaults: defaults, in: directory.appendingPathComponent("compact.png"),
+                         width: 890, height: 560)
+
+        let date = Date()
+        let desk = Receipt(id: "example.deskaudio.delay", version: "1.2.0", date: date, base: "/", plugins: delays.map(\.id))
+        let harbor = Receipt(id: "example.harbordsp.effects", version: "1.2.0", date: date, base: "/",
+                             plugins: preview.catalog.filter { $0.vendor == "Harbor DSP" }.map(\.id))
+        preview.receipts = [desk, harbor]
+        preview.selectedPackage = desk.id
+        preview.details.candidates = try delays.map { try Candidate($0.id) }
+        preview.packageSelection = Set(delays.map(\.id))
+        preview.page = .receipts
+        try await render(MainView().environmentObject(preview), defaults: defaults, in: directory.appendingPathComponent("receipts.png"))
+    }
+}
+
+@MainActor
+private func render<Content: View>(_ content: Content, defaults: UserDefaults, in location: URL, dark: Bool = false,
+                                  width: CGFloat = 1280, height: CGFloat = 740) async throws {
+    _ = NSApplication.shared
+    let host = NSHostingView(rootView: content.defaultAppStorage(defaults)
+        .environment(\.controlActiveState, .key)
+        .environment(\.locale, Locale(identifier: "zh_CN")))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    window.title = "PluginShelf"
+    window.contentView = host
+    window.makeKeyAndOrderFront(nil)
+    defer { window.orderOut(nil) }
+    try await Task.sleep(nanoseconds: 650_000_000)
+    host.layoutSubtreeIfNeeded()
+    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    let data = try #require(bitmap.representation(using: .png, properties: [:]))
+    try data.write(to: location)
 }

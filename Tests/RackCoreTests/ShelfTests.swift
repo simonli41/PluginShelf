@@ -282,6 +282,67 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     #expect(current.changes(from: decoded).isEmpty)
 }
 
+@Test func scanUsesNearestRecognizedFolderWithinEachFormatRoot() throws {
+    let f = try Fixture()
+    let vst3 = f.layout.root(.vst3, user: true)
+    let aax = f.layout.root(.aax, user: false)
+    let effect = try f.plugin("Compressor.vst3", at: vst3.appendingPathComponent("Plugin Alliance/bx/Dynamics"))
+    let instrument = try f.plugin("Synth.vst3", at: vst3.appendingPathComponent("ＡＡＳ Plug-Ins (64-bit)/Synths"))
+    let equalizer = try f.plugin("Chime.aaxplugin", at: aax.appendingPathComponent("Maag_Audio GmbH"))
+    let acqua = try f.plugin("SAND4ZL.vst3", at: vst3.appendingPathComponent("Acqua/Channel strips"))
+    let unrelated = try f.plugin("FabFilter Echo.aaxplugin", at: aax.appendingPathComponent("SSL training/Output"))
+
+    let rows = Dictionary(uniqueKeysWithValues: scan(f.layout).plugins.map { ($0.path, CatalogItem($0)) })
+    let compressor = try #require(rows[effect.path])
+    #expect(compressor.vendor == "Brainworx" && compressor.vendorSource == .folder("bx"))
+    #expect(compressor.matches("vendor:bx -vendor:PA"))
+    #expect(rows[instrument.path]?.vendor == "Applied Acoustics Systems")
+    #expect(rows[instrument.path]?.vendorSource == .folder("ＡＡＳ Plug-Ins (64-bit)"))
+    #expect(rows[equalizer.path]?.vendor == "Mäag Audio")
+    #expect(rows[equalizer.path]?.matches(#"vendor:"maag audio""#) == true)
+    #expect(rows[acqua.path]?.vendor == "Acustica Audio")
+    #expect(rows[acqua.path]?.family == "SAND" && rows[acqua.path]?.variant == "版本 4 · ZL")
+    #expect(rows[unrelated.path]?.vendor == "未识别" && rows[unrelated.path]?.vendorSource == nil)
+
+    let edited = CatalogItem(compressor.plugin, override: CatalogOverride(vendor: "My Studio"))
+    #expect(edited.vendor == "My Studio" && edited.vendorSource == .manual)
+    #expect(!edited.matches("vendor:bx"))
+}
+
+@Test func vendorEvidencePrecedenceAndOlderMetadata() throws {
+    let folders = ["T.D.R."][...]
+    let module: [String: Any] = [
+        "Factory Info": ["Vendor": "Unknown"],
+        "Classes": [
+            ["Category": "Audio Module Class", "Vendor": "N/A"],
+            ["Category": "Audio Module Class", "Vendor": "NoiseAsh, Inc."]
+        ]
+    ]
+    let declared = CatalogMetadata(name: "Echo", format: .vst3, info: ["CFBundleIdentifier": "com.uaudio.echo"],
+                                   module: module, fileCreated: nil, parentFolders: folders)
+    #expect(declared.vendor == "NoiseAsh" && declared.vendorSource == .metadata)
+
+    let bundleID = CatalogMetadata(name: "Echo", format: .vst3,
+                                   info: ["CFBundleIdentifier": "JP.CO.KORG.Echo", "Manufacturer": "Unknown"],
+                                   module: [:], fileCreated: nil, parentFolders: folders)
+    #expect(bundleID.vendor == "KORG" && bundleID.vendorSource == .bundleIdentifier)
+
+    let folder = CatalogMetadata(name: "Echo", format: .vst3,
+                                 info: ["CFBundleIdentifier": "com.example.arturia.echo", "Manufacturer": "N/A"],
+                                 module: [:], fileCreated: nil, parentFolders: folders)
+    #expect(folder.vendor == "Tokyo Dawn Labs" && folder.vendorSource == .folder("T.D.R."))
+    #expect(VendorCatalog.canonicalName("UADx") == "Universal Audio")
+    #expect(VendorCatalog.canonicalName("SSL Native") == "Solid State Logic")
+    #expect(VendorCatalog.canonicalName("Acoustica, Inc.") == "Acoustica")
+
+    let data = try JSONEncoder().encode(folder)
+    #expect(try JSONDecoder().decode(CatalogMetadata.self, from: data) == folder)
+    var older = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    older.removeValue(forKey: "vendorSource")
+    let decoded = try JSONDecoder().decode(CatalogMetadata.self, from: JSONSerialization.data(withJSONObject: older))
+    #expect(decoded.vendor == "Tokyo Dawn Labs" && decoded.vendorSource == nil)
+}
+
 @Test func organizedFilesStayScannableCannotBeTrashedFromJournalAndCanBeRestored() throws {
     let f = try Fixture(), plugin = try f.plugin(), vault = Vault(f.layout)
     let item = CatalogItem(try #require(scan(f.layout).plugins.first),
@@ -310,7 +371,7 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     let zipped = try f.plugin("Copper.vst3")
     _ = try f.plugin("Managed.vst3")
     let acqua = try f.plugin("SAND4.vst3")
-    let metadata = ["CFBundleIdentifier": "com.acusticaaudio.SAND4", "CFBundleExecutable": "Echo"]
+    let metadata = ["CFBundleIdentifier": "com.acusticaaudio.SAND4", "CFBundleExecutable": "Echo", "Manufacturer": "Studio Audio"]
     try PropertyListSerialization.data(fromPropertyList: metadata, format: .xml, options: 0)
         .write(to: acqua.appendingPathComponent("Contents/Info.plist"))
     try Data("asset".utf8).write(to: zipped.deletingLastPathComponent().appendingPathComponent("Copper.N2V"))

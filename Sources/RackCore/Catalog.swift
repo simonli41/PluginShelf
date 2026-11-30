@@ -16,6 +16,7 @@ public enum PluginKind: String, CaseIterable, Codable, Sendable {
 
 public struct CatalogMetadata: Hashable, Codable, Sendable {
     public var vendor: String?
+    public var vendorSource: VendorSource?
     public var kind: PluginKind = .unknown
     public var tags: [String] = []
     public var family: String?
@@ -24,25 +25,31 @@ public struct CatalogMetadata: Hashable, Codable, Sendable {
     public var detectedVendor: String { vendor ?? "未识别" }
     public var detectedKind: PluginKind { kind }
 
-    init(name: String, format: Format, info: [String: Any], module: [String: Any], fileCreated: Date?) {
+    init(name: String, format: Format, info: [String: Any], module: [String: Any], fileCreated: Date?,
+         parentFolders: ArraySlice<String> = []) {
         self.fileCreated = fileCreated
         let au = format == .au ? (info["AudioComponents"] as? [[String: Any]] ?? []) : []
         let classes = (module["Classes"] as? [[String: Any]] ?? []).filter {
             ($0["Category"] as? String)?.lowercased() == "audio module class"
         }
         let factory = module["Factory Info"] as? [String: Any]
-        let declared = [
-            factory?["Vendor"] as? String,
-            classes.first?["Vendor"] as? String,
-            au.compactMap { component -> String? in
-                guard let label = component["name"] as? String, let colon = label.firstIndex(of: ":") else { return nil }
-                return String(label[..<colon])
-            }.first,
-            info["CFBundleVendor"] as? String,
-            info["Manufacturer"] as? String
-        ].compactMap { clean($0) }.first
-        let identifier = (info["CFBundleIdentifier"] as? String ?? "").lowercased()
-        vendor = canonicalVendor(declared, identifier: identifier)
+        let auVendors = au.compactMap { component -> String? in
+            guard let label = component["name"] as? String, let colon = label.firstIndex(of: ":") else { return nil }
+            return String(label[..<colon])
+        }
+        let declared = [factory?["Vendor"] as? String] + classes.map { $0["Vendor"] as? String } + auVendors
+            + [info["CFBundleVendor"] as? String, info["Manufacturer"] as? String]
+        if let name = declared.lazy.compactMap(VendorCatalog.declaredName).first {
+            vendor = name
+            vendorSource = .metadata
+        } else if let identifier = info["CFBundleIdentifier"] as? String,
+                  let name = VendorCatalog.name(forBundleIdentifier: identifier) {
+            vendor = name
+            vendorSource = .bundleIdentifier
+        } else if let inferred = VendorCatalog.nearestParent(in: parentFolders) {
+            vendor = inferred.name
+            vendorSource = inferred.source
+        }
         let kindCodes = Set(au.compactMap { ($0["type"] as? String)?.lowercased() })
         let groups = classes.compactMap { $0["Sub Categories"] as? [String] }
         let vst: [String] = groups.joined().flatMap { category in
@@ -66,23 +73,6 @@ public struct CatalogMetadata: Hashable, Codable, Sendable {
 private func clean(_ value: String?) -> String? {
     guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
     return value
-}
-
-private func canonicalVendor(_ declared: String?, identifier: String) -> String? {
-    let brands: [(String, [String])] = [
-        ("Acustica Audio", ["acustica", "acusticaaudio", "acustica-audio"]), ("FabFilter", ["fabfilter"]),
-        ("Native Instruments", ["native-instruments", "nativeinstruments"]), ("iZotope", ["izotope"]),
-        ("Waves", ["wavesaudio", "waves"]), ("Valhalla DSP", ["valhalladsp"]),
-        ("Soundtoys", ["soundtoys"]), ("Universal Audio", ["uaudio", "universalaudio"]),
-        ("Arturia", ["arturia"]), ("MeldaProduction", ["meldaproduction"]),
-        ("Plugin Alliance", ["plugin-alliance", "pluginalliance"]), ("Celemony", ["celemony"])
-    ]
-    let identifiers = identifier.split(separator: ".").prefix(3).map(String.init)
-    let name = declared.map { folded($0).filter(\.isLetter) }
-    for (brand, aliases) in brands {
-        if identifiers.contains(where: aliases.contains) || name == folded(brand).filter(\.isLetter) { return brand }
-    }
-    return declared
 }
 
 private func acquaFamily(_ name: String) -> (String, String?) {
@@ -117,6 +107,7 @@ public struct CatalogOverride: Hashable, Codable, Sendable {
 public struct CatalogItem: Identifiable, Sendable {
     public let plugin: Plugin
     public let vendor: String
+    public let vendorSource: VendorSource?
     public let kind: PluginKind
     public let family: String
     public let variant: String?
@@ -131,6 +122,7 @@ public struct CatalogItem: Identifiable, Sendable {
                 relatedKind: PluginKind? = nil) {
         self.plugin = plugin; self.receiptDate = receiptDate; self.favorite = favorite
         vendor = override?.vendor ?? plugin.metadata?.vendor ?? "未识别"
+        vendorSource = override?.vendor == nil ? plugin.metadata?.vendorSource : .manual
         let detectedKind = plugin.metadata?.kind ?? .unknown
         kind = override?.kind ?? (detectedKind == .unknown ? relatedKind ?? .unknown : detectedKind)
         family = override?.family ?? plugin.metadata?.family ?? plugin.name
@@ -177,7 +169,11 @@ public struct CatalogQuery {
         return terms.allSatisfy { term in
             let fields: [String]
             switch term.field {
-            case "vendor", "厂家", "厂商": fields = [item.vendor]
+            case "vendor", "厂家", "厂商":
+                if let brand = VendorCatalog.recognizedName(term.value) {
+                    return (VendorCatalog.canonicalName(item.vendor) == brand) != term.negative
+                }
+                fields = [item.vendor]
             case "type", "类型": fields = [item.kind.rawValue] + item.kind.synonyms
             case "format", "格式": fields = [p.format.rawValue]
             case "version", "版本": fields = [p.version, item.variant ?? ""]

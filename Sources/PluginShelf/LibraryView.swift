@@ -3,149 +3,134 @@ import RackCore
 import SwiftUI
 
 struct LibraryView: View {
-    @EnvironmentObject var m: Model
+    @EnvironmentObject private var m: Model
+    @Environment(\.shelfColors) private var colors
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("shelfInspector") private var showInspector = true
+    @FocusState private var searchFocused: Bool
     @State private var editItem: CatalogItem?
     @State private var familyItem: CatalogItem?
     @State private var saveSearch = false
-    @State private var searchName = ""
     @State private var searchHelp = false
     @State private var groupTargets = Set<String>()
-    @State private var groupName = ""
     @State private var groupPrompt = false
 
     var body: some View {
-        let rows = m.visibleCatalog
-        let all = m.catalog
-        let families = Dictionary(grouping: all, by: \.familyKey)
+        let catalog = m.catalog
+        let rows = m.visibleCatalog(in: catalog)
+        let families = Dictionary(grouping: catalog, by: \.familyKey)
+        let tokens = filterTokens(families: families)
         let selected = rows.filter { m.selected.contains($0.id) }
-        VStack(alignment: .leading, spacing: 0) {
-            filterBar
-            if let key = m.focusedFamily, let family = families[key]?.first {
-                HStack {
-                    Label(family.family, systemImage: "square.stack")
-                    Spacer()
-                    Button("退出系列") { m.focusedFamily = nil }
-                }.font(.callout).padding(.horizontal, 15).padding(.bottom, 8)
-            }
-            Table(rows, selection: $m.selected) {
-                TableColumn("插件名称") { item in
-                    HStack {
-                        Image(systemName: m.locked(item.id) ? "lock.fill" : item.favorite ? "star.fill" : item.plugin.link ? "link" : "waveform")
-                            .foregroundStyle(accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.plugin.name).fontWeight(.medium)
-                            if let variant = item.variant, families[item.familyKey, default: []].count > 1 {
-                                Text(variant).font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let inspectorWidth = min(270, max(226, width * 0.35))
+            let tableWidth = width - (showInspector ? inspectorWidth + ShelfMetrics.gap : 0)
+            VStack(alignment: .leading, spacing: ShelfMetrics.gap) {
+                commandBar(catalog, stacked: width < 700)
+                if !tokens.isEmpty { activeFilters(tokens) }
+                HStack(spacing: ShelfMetrics.gap) {
+                    catalogTable(rows, families: families, compact: tableWidth < 716)
+                        .frame(minWidth: 0, maxWidth: .infinity)
+                    if showInspector {
+                        inspector(selected, families: families)
+                            .frame(width: inspectorWidth)
+                            .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .trailing)))
                     }
-                }.width(min: 158, ideal: 222)
-                TableColumn("厂商") { item in Text(item.vendor).lineLimit(1).help(item.vendor) }.width(min: 80, ideal: 125)
-                TableColumn("类型") { item in Text(item.kind.rawValue).lineLimit(1) }.width(min: 57, ideal: 64)
-                TableColumn("格式") { item in
-                    Text(item.plugin.format.rawValue).font(.system(.caption, design: .monospaced))
-                }.width(52)
-                TableColumn("版本") { item in Text(item.plugin.version).lineLimit(1) }.width(min: 42, ideal: 70)
-                TableColumn("日期") { item in
-                    Text(item.date?.formatted(date: .numeric, time: .omitted) ?? "—")
-                        .font(.caption).help(item.dateSource)
-                }.width(min: 73, ideal: 86)
-            }.overlay {
-                if rows.isEmpty {
-                    ContentUnavailableView(m.inventoryReady ? "没有匹配的插件" : "正在读取插件", systemImage: "magnifyingglass")
                 }
+                .frame(maxHeight: .infinity)
+                .animation(reduceMotion ? nil : ShelfMotion.spatial, value: showInspector)
+                footer(rows, selected: selected)
             }
-            .contextMenu(forSelectionType: String.self) { ids in
-                if !ids.isEmpty {
-                    Button("在 Finder 中显示") { m.reveal(Array(ids)) }
-                    Button(ids.isSubset(of: m.favorites) ? "取消收藏" : "加入收藏") { m.toggleFavorites(ids) }
-                    Button("复制路径") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(ids.sorted().joined(separator: "\n"), forType: .string)
-                    }
-                    if ids.count == 1, let item = all.first(where: { ids.contains($0.id) }) {
-                        Button("编辑分类…") { editItem = item }
-                        Button("查看产品系列…") { familyItem = item }
-                    }
-                    if ids.count > 1 {
-                        Button("归到同一产品系列…") { groupTargets = ids; groupName = ""; groupPrompt = true }
-                    }
-                    Divider()
-                    Button("保护所选路径") { m.protect(Array(ids), add: true) }
-                    Button("取消保护") { m.protect(Array(ids), add: false) }
-                }
-            } primaryAction: { ids in m.reveal(Array(ids)) }
-            Divider()
-            if let item = selected.first, selected.count == 1 { details(item, count: families[item.familyKey]?.count ?? 1) }
-            HStack(spacing: 9) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("\(rows.count) 项 · 已选 \(selected.count) 项")
-                    if m.scanningReceipts { Text("正在补全收据日期").font(.caption2) }
-                }.font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Menu {
-                    Section("在当前用户的格式目录中整理") {
-                        ForEach(OrganizationRule.allCases) { rule in
-                            Button("按" + rule.rawValue + "整理所选…") { m.previewOrganization(rule) }.disabled(selected.isEmpty)
-                        }
-                    }
-                    Section("在 Finder 中查看标准目录") {
-                        if let selectedFormat = m.format {
-                            Button("打开 " + selectedFormat.rawValue + " 用户目录") { openRoot(selectedFormat, user: true) }
-                            Button("打开 " + selectedFormat.rawValue + " 全机目录") { openRoot(selectedFormat, user: false) }
-                        } else {
-                            Button("打开用户 Audio/Plug-Ins") { openAudioFolder(user: true) }
-                            Button("打开全机 Audio/Plug-Ins") { openAudioFolder(user: false) }
-                        }
-                    }
-                } label: { Label("整理目录", systemImage: "folder") }.fixedSize()
-                Button("安装…") { m.install() }.help("安装本地插件（⌘O）")
-                Button("预览停用…") { m.previewLibrary() }.buttonStyle(.borderedProminent)
-                    .disabled(!selected.contains { !m.locked($0.id) })
-            }.padding(14)
         }
-        .searchable(text: $m.query, placement: .toolbar, prompt: "搜索插件、厂商、类型、版本")
+        .onChange(of: m.librarySearchRequest, initial: true) { _, request in
+            if request != nil {
+                searchFocused = true
+                m.librarySearchRequest = nil
+            }
+        }
         .sheet(item: $editItem) { item in ClassificationSheet(item: item).environmentObject(m) }
         .sheet(item: $familyItem) { item in
             FamilySheet(item: item, rows: families[item.familyKey] ?? []).environmentObject(m)
         }
-        .alert("保存当前检索", isPresented: $saveSearch) {
-            TextField("名称", text: $searchName)
-            Button("保存") { m.saveSearch(searchName) }.disabled(searchName.trimmingCharacters(in: .whitespaces).isEmpty)
-            Button("取消", role: .cancel) {}
+        .sheet(isPresented: $saveSearch) {
+            NameEntrySheet(title: "保存当前检索", field: "名称") { m.saveSearch($0) }
         }
-        .alert("设置 \(groupTargets.count) 个插件的产品系列", isPresented: $groupPrompt) {
-            TextField("系列名称", text: $groupName)
-            Button("保存") { m.assignFamily(groupName, to: groupTargets) }.disabled(groupName.trimmingCharacters(in: .whitespaces).isEmpty)
-            Button("取消", role: .cancel) {}
-        } message: { Text("系统仍按厂商区分同名系列。") }
-        .popover(isPresented: $searchHelp) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("检索语法").font(.headline)
-                Text("空格分隔的词必须同时匹配。双引号匹配完整短语，减号排除结果。")
-                Text(#"vendor:"Acustica Audio" format:vst3 -version:ZL"#).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                Text("可用字段：厂商／vendor、类型／type、格式／format、版本／version、产品／family、路径／path、id。日期可用 date:2026-11-30、after: 或 before:。")
-            }.padding(16).frame(width: 430)
+        .sheet(isPresented: $groupPrompt) {
+            NameEntrySheet(title: "为 \(groupTargets.count) 个插件设置产品系列", field: "系列名称",
+                           description: "同名系列仍按厂商区分。") { m.assignFamily($0, to: groupTargets) }
+        }
+        .popover(isPresented: $searchHelp) { searchReference }
+    }
+
+    private func commandBar(_ catalog: [CatalogItem], stacked: Bool) -> some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                             : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(alignment: .leading, spacing: 9) {
+            layout {
+                searchField.frame(minWidth: 160)
+                filterMenus(catalog)
+            }
+            HStack(spacing: 8) {
+                ScrollView(.horizontal) {
+                    ShelfChoices(selection: $m.format, label: "插件格式", choices:
+                        [("全部格式", nil as Format?)] + Format.allCases.map { ($0.rawValue, Optional($0)) })
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.hidden)
+                Button(m.catalogFilter.favoritesOnly ? "仅收藏" : "收藏",
+                       systemImage: m.catalogFilter.favoritesOnly ? "star.fill" : "star") {
+                    m.catalogFilter.favoritesOnly.toggle()
+                }
+                .buttonStyle(ShelfButtonStyle(m.catalogFilter.favoritesOnly ? .tonal : .quiet, compact: true))
+                .accessibilityAddTraits(m.catalogFilter.favoritesOnly ? .isSelected : [])
+                .fixedSize()
+                ShelfMenu(title: m.catalogOrder.rawValue, symbol: "arrow.up.arrow.down") {
+                    Picker("排序", selection: $m.catalogOrder) {
+                        ForEach(CatalogOrder.allCases, id: \.self) { Text($0.rawValue) }
+                    }
+                }
+                .fixedSize()
+                .accessibilityLabel("排序").accessibilityValue(m.catalogOrder.rawValue)
+                if m.hasCatalogFilters {
+                    Button("清除筛选") { m.clearSearch() }
+                        .buttonStyle(ShelfButtonStyle(.quiet, compact: true)).fixedSize()
+                }
+            }
         }
     }
 
-    private var filterBar: some View {
-        HStack(spacing: 8) {
-            Picker("厂商", selection: $m.catalogFilter.vendor) {
-                Text("所有厂商").tag(nil as String?)
-                ForEach(Set(m.catalog.map(\.vendor)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }, id: \.self) {
-                    Text($0).tag(Optional($0))
-                }
-            }.labelsHidden().accessibilityLabel("厂商")
-            Picker("类型", selection: $m.catalogFilter.kind) {
-                Text("所有类型").tag(nil as PluginKind?)
-                ForEach(PluginKind.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
-            }.labelsHidden().accessibilityLabel("类型")
-            Picker("格式", selection: $m.format) {
-                Text("所有格式").tag(nil as Format?)
-                ForEach(Format.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
-            }.labelsHidden().accessibilityLabel("插件格式")
-            Menu {
+    private var searchField: some View {
+        ShelfSearchField(text: $m.query, prompt: "搜索名称、厂商、插件 ID", label: "搜索插件库",
+                         shortcut: "⌘ F", focus: $searchFocused)
+    }
+
+    private func filterMenus(_ catalog: [CatalogItem]) -> some View {
+        let vendorNames = Set(catalog.map(\.vendor)).union(m.catalogFilter.vendor.map { [$0] } ?? [])
+        let inspectorAction = showInspector ? "隐藏插件详情" : "显示插件详情"
+        return HStack(spacing: 7) {
+            ShelfMenu(title: m.catalogFilter.vendor ?? "所有厂商", symbol: "building.2",
+                      active: m.catalogFilter.vendor != nil) {
+                Picker("厂商", selection: $m.catalogFilter.vendor) {
+                    Text("所有厂商").tag(nil as String?)
+                    ForEach(vendorNames.sorted { $0.localizedStandardCompare($1) == .orderedAscending }, id: \.self) {
+                        Text($0).tag(Optional($0))
+                    }
+                }.pickerStyle(.inline)
+            }
+            .frame(maxWidth: 145).fixedSize()
+            .accessibilityLabel("厂商").accessibilityValue(m.catalogFilter.vendor ?? "所有厂商")
+
+            ShelfMenu(title: m.catalogFilter.kind?.rawValue ?? "所有类型", symbol: "square.grid.2x2",
+                      active: m.catalogFilter.kind != nil) {
+                Picker("类型", selection: $m.catalogFilter.kind) {
+                    Text("所有类型").tag(nil as PluginKind?)
+                    ForEach(PluginKind.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+                }.pickerStyle(.inline)
+            }
+            .fixedSize().accessibilityLabel("类型").accessibilityValue(m.catalogFilter.kind?.rawValue ?? "所有类型")
+
+            ShelfMenu(title: "筛选", symbol: "line.3.horizontal.decrease",
+                      active: m.scope != "全部位置" || m.catalogFilter.period != .all || m.catalogFilter.receiptOnly || m.catalogFilter.familiesOnly) {
                 Picker("安装范围", selection: $m.scope) {
                     ForEach(["全部位置", "全机", "当前用户"], id: \.self) { Text($0) }
                 }
@@ -153,17 +138,13 @@ struct LibraryView: View {
                     ForEach(CatalogPeriod.allCases, id: \.self) { Text($0.rawValue) }
                 }
                 Toggle("只显示有安装收据日期的插件", isOn: $m.catalogFilter.receiptOnly)
-                Divider()
-                Toggle("只看收藏", isOn: $m.catalogFilter.favoritesOnly)
                 Toggle("只看有多个条目的系列", isOn: $m.catalogFilter.familiesOnly)
-            } label: { Label("更多筛选", systemImage: "line.3.horizontal.decrease") }
-            Menu {
-                Picker("排序", selection: $m.catalogOrder) {
-                    ForEach(CatalogOrder.allCases, id: \.self) { Text($0.rawValue) }
-                }
-            } label: { Label("排序", systemImage: "arrow.up.arrow.down") }
-            Menu {
-                Button("保存当前检索…") { searchName = ""; saveSearch = true }
+                Divider()
+                Button("检索语法…") { searchHelp = true }
+            }.fixedSize()
+
+            ShelfMenu(title: "已存检索", symbol: "bookmark") {
+                Button("保存当前检索…") { saveSearch = true }
                 if !m.savedSearches.isEmpty {
                     Divider()
                     ForEach(m.savedSearches) { preset in Button(preset.name) { m.loadSearch(preset) } }
@@ -173,135 +154,207 @@ struct LibraryView: View {
                         }
                     }
                 }
-            } label: { Label("已存检索", systemImage: "bookmark") }
-            Button("重置") { m.clearSearch() }.help("清除所有筛选")
-            Button { searchHelp.toggle() } label: { Image(systemName: "questionmark.circle") }.accessibilityLabel("检索帮助")
-        }.controlSize(.small).padding(12)
-    }
+            }.fixedSize()
 
-    private func details(_ item: CatalogItem, count: Int) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.id).lineLimit(1).truncationMode(.middle).help(item.id).textSelection(.enabled)
-                Text([item.plugin.scope, item.dateSource, item.plugin.bundleID]
-                    .filter { !$0.isEmpty }.joined(separator: "  ·  ")).foregroundStyle(.secondary).lineLimit(1)
-                    .textSelection(.enabled)
-            }
-            Spacer(minLength: 1)
-            if count > 1 { Button("查看系列（\(count)）") { familyItem = item } }
-            Button("编辑分类") { editItem = item }
-        }.font(.caption).padding(.horizontal, 14).padding(.top, 10)
-    }
-
-    private func openRoot(_ format: Format, user: Bool) {
-        revealFolder(m.layout.root(format, user: user))
-    }
-
-    private func openAudioFolder(user: Bool) {
-        revealFolder(m.layout.root(.vst3, user: user).deletingLastPathComponent())
-    }
-
-    private func revealFolder(_ url: URL) {
-        if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.open(url) }
-        else { m.message = "目录尚未建立：\n" + url.path }
-    }
-}
-
-private struct ClassificationSheet: View {
-    @EnvironmentObject var m: Model
-    @Environment(\.dismiss) private var dismiss
-    let item: CatalogItem
-    @State private var vendor = ""
-    @State private var type: PluginKind?
-    @State private var family = ""
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(item.plugin.name).font(.title2.bold())
-            Form {
-                TextField("厂商（默认：\(item.plugin.metadata?.detectedVendor ?? "未识别")）", text: $vendor)
-                Picker("类型", selection: $type) {
-                    Text("自动（\(item.plugin.metadata?.detectedKind.rawValue ?? "未识别")）").tag(nil as PluginKind?)
-                    ForEach(PluginKind.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
-                }
-                TextField("产品系列（默认：\(item.plugin.metadata?.family ?? item.plugin.name)）", text: $family)
-            }
-            HStack {
-                Button("恢复自动分类") { m.applyOverride(CatalogOverride(), path: item.id); dismiss() }
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("保存") { m.applyOverride(CatalogOverride(vendor: vendor, kind: type, family: family), path: item.id); dismiss() }
-                    .keyboardShortcut(.defaultAction)
-            }
-        }.padding(22).frame(width: 470)
-        .onAppear {
-            let value = m.overrides[item.id]
-            vendor = value?.vendor ?? ""; type = value?.kind; family = value?.family ?? ""
+            Button(inspectorAction, systemImage: "sidebar.trailing") { showInspector.toggle() }
+                .labelStyle(.iconOnly)
+                .buttonStyle(ShelfButtonStyle(showInspector ? .tonal : .outlined, compact: true, iconOnly: true))
+                .help(inspectorAction)
+                .accessibilityLabel(inspectorAction)
         }
     }
-}
 
-private struct FamilySheet: View {
-    @EnvironmentObject var m: Model
-    @Environment(\.dismiss) private var dismiss
-    let item: CatalogItem
-    let rows: [CatalogItem]
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(item.family).font(.title2.bold())
-            Text(item.vendor + " · \(rows.count) 个文件").foregroundStyle(.secondary)
-            List(rows.sorted { $0.plugin.name.localizedStandardCompare($1.plugin.name) == .orderedAscending }) { row in
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(row.plugin.name).fontWeight(.medium)
-                        Text([row.plugin.format.rawValue, row.plugin.version, row.variant, row.plugin.scope].compactMap { $0 }
-                            .joined(separator: " · ")).foregroundStyle(.secondary)
-                        Text(row.id).lineLimit(1).truncationMode(.middle).font(.caption).textSelection(.enabled)
-                    }
-                    Spacer()
-                    Button("Finder") { m.reveal([row.id]) }
-                }
-            }
-            HStack {
-                Spacer()
-                Button("只看这个系列") { m.clearSearch(); m.focusedFamily = item.familyKey; dismiss() }
-                Button("选择整组") {
-                    m.clearSearch(); m.focusedFamily = item.familyKey
-                    m.selected = Set(rows.map(\.id))
-                    dismiss()
-                }
-                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-        }.padding(20).frame(width: 650, height: 420)
+    private var searchReference: some View {
+        ShelfSheet(title: "检索语法", subtitle: "空格分隔的词必须同时匹配。双引号匹配完整短语，减号排除结果。") {
+            Text(#"vendor:"Acustica Audio" format:vst3 -version:ZL"#)
+                .shelfType(.body).textSelection(.enabled)
+                .padding(11).frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(ShelfCard(toned: true, radius: ShelfMetrics.insetRadius))
+            Text("可用字段：厂商／vendor、类型／type、格式／format、版本／version、产品／family、路径／path、id。日期可用 date:2026-11-30、after: 或 before:。")
+                .shelfType(.body).foregroundStyle(colors.muted)
+        }.frame(width: 458)
     }
-}
 
-struct OrganizationSheet: View {
-    @EnvironmentObject var m: Model
-    @Environment(\.dismiss) private var dismiss
-    let plan: OrganizationPlan
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("整理主机插件目录").font(.title2.bold())
-            Text("目标仍在当前用户的同一个格式目录内。请先退出音频宿主，移动后重扫并检查旧工程。恢复区可撤销移动。")
-            List {
-                Section("可移动 · \(plan.moves.count)") {
-                    ForEach(plan.moves) { move in
-                        VStack(alignment: .leading) {
-                            Text(move.original)
-                            Text("→ " + move.destination).foregroundStyle(.secondary)
-                        }.font(.caption).textSelection(.enabled)
+    private struct FilterToken: Identifiable {
+        let id: String
+        let title: String
+        let clear: () -> Void
+    }
+
+    private func filterTokens(families: [String: [CatalogItem]]) -> [FilterToken] {
+        var tokens: [FilterToken] = []
+        if let vendor = m.catalogFilter.vendor { tokens.append(.init(id: "vendor", title: vendor) { m.catalogFilter.vendor = nil }) }
+        if let kind = m.catalogFilter.kind { tokens.append(.init(id: "kind", title: kind.rawValue) { m.catalogFilter.kind = nil }) }
+        if m.scope != "全部位置" { tokens.append(.init(id: "scope", title: m.scope) { m.scope = "全部位置" }) }
+        if m.catalogFilter.period != .all {
+            tokens.append(.init(id: "date", title: m.catalogFilter.period.rawValue) { m.catalogFilter.period = .all })
+        }
+        if m.catalogFilter.receiptOnly {
+            tokens.append(.init(id: "receipt", title: "有收据日期") { m.catalogFilter.receiptOnly = false })
+        }
+        if m.catalogFilter.familiesOnly {
+            tokens.append(.init(id: "family-count", title: "多条目系列") { m.catalogFilter.familiesOnly = false })
+        }
+        if let key = m.focusedFamily, let item = families[key]?.first {
+            tokens.append(.init(id: "family", title: item.family) { m.focusedFamily = nil })
+        }
+        return tokens
+    }
+
+    private func activeFilters(_ tokens: [FilterToken]) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(tokens) { token in
+                    Button(action: token.clear) {
+                        HStack(spacing: 6) {
+                            Text(token.title)
+                            Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                        }
+                    }
+                    .buttonStyle(ShelfButtonStyle(.tonal, compact: true))
+                    .accessibilityLabel("移除筛选 \(token.title)")
+                }
+            }
+        }.scrollIndicators(.hidden)
+    }
+
+    private func catalogTable(_ rows: [CatalogItem], families: [String: [CatalogItem]], compact: Bool) -> some View {
+        Table(rows, selection: $m.selected) {
+            TableColumn(Text("插件").shelfType(.label)) { item in
+                let kind = colors.kind(item.kind)
+                let symbol = m.locked(item.id) ? "lock.fill" : item.favorite ? "star.fill" : item.plugin.link ? "link" : kind.symbol
+                HStack(spacing: 9) {
+                    ShelfSymbol(name: symbol, fill: kind.fill, ink: kind.ink, size: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.plugin.name).shelfType(.body, weight: .medium).lineLimit(1)
+                        if let variant = item.variant, (families[item.familyKey]?.count ?? 0) > 1 {
+                            Text(variant).shelfType(.supporting).foregroundStyle(ShelfRowSecondary()).lineLimit(1)
+                        }
+                    }
+                }.padding(.vertical, 2).help(item.plugin.name)
+            }.width(min: 130, ideal: compact ? 148 : 210)
+            TableColumn(Text("厂商").shelfType(.label)) { item in
+                Text(item.vendor).shelfType(.body).foregroundStyle(ShelfRowSecondary()).lineLimit(1)
+                    .help([item.vendor, item.vendorSource?.label].compactMap { $0 }.joined(separator: " · "))
+            }.width(min: 65, ideal: compact ? 82 : 112)
+            TableColumn(Text("类型").shelfType(.label)) { item in
+                Text(item.kind.rawValue).shelfType(.label).lineLimit(1).help(item.kind.rawValue)
+            }.width(min: 52, ideal: compact ? 54 : 64)
+            TableColumn(Text("格式").shelfType(.label)) { item in
+                Text(item.plugin.format.rawValue).shelfType(.data, weight: .medium)
+                    .foregroundStyle(ShelfRowSecondary())
+            }.width(compact ? 43 : 51)
+            TableColumn(Text("版本").shelfType(.label)) { item in
+                Text(item.plugin.version).shelfType(.label).monospacedDigit().lineLimit(1).help(item.plugin.version)
+            }.width(min: 42, ideal: compact ? 46 : 57)
+            TableColumn(Text("日期").shelfType(.label)) { item in
+                Text(item.date?.formatted(date: .numeric, time: .omitted) ?? "—")
+                    .shelfType(.label).monospacedDigit().foregroundStyle(ShelfRowSecondary()).help(item.dateSource)
+            }.width(min: 74, ideal: 83)
+        }
+        .tableStyle(.inset)
+        .alternatingRowBackgrounds(.disabled)
+        .scrollContentBackground(.hidden)
+        .overlay {
+            if rows.isEmpty {
+                if !m.inventoryReady {
+                    ProgressView("正在读取插件目录").padding(16)
+                } else {
+                    VStack(spacing: 0) {
+                        ShelfEmptyState(title: m.hasCatalogFilters ? "没有匹配的插件" : "插件库为空",
+                                        symbol: "magnifyingglass")
+                            .frame(maxHeight: 108)
+                        if m.hasCatalogFilters {
+                            Button("清除筛选") { m.clearSearch() }.buttonStyle(ShelfButtonStyle())
+                        } else {
+                            Button("安装本地插件…") { m.install() }.buttonStyle(ShelfButtonStyle())
+                        }
                     }
                 }
-                Section("保留原位 · \(plan.skipped.count)") {
-                    ForEach(plan.skipped, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+            }
+        }
+        .modifier(ShelfCard())
+        .contextMenu(forSelectionType: String.self) { ids in
+            if !ids.isEmpty {
+                Button("在 Finder 中显示") { m.reveal(Array(ids)) }
+                Button(ids.isSubset(of: m.favorites) ? "取消收藏" : "加入收藏") { m.toggleFavorites(ids) }
+                Button("复制路径") { copyPaths(ids) }
+                if ids.count == 1, let item = rows.first(where: { ids.contains($0.id) }) {
+                    Button("编辑分类…") { editItem = item }
+                    Button("查看产品系列…") { familyItem = item }
+                }
+                if ids.count > 1 {
+                    Button("归到同一产品系列…") { configureGroup(ids) }
+                }
+                Divider()
+                Button("保护所选路径") { m.protect(Array(ids), add: true) }
+                Button("取消保护") { m.protect(Array(ids), add: false) }
+            }
+        } primaryAction: { ids in m.reveal(Array(ids)) }
+    }
+
+    private func footer(_ rows: [CatalogItem], selected: [CatalogItem]) -> some View {
+        let allSelected = selected.count == rows.count
+        return HStack(spacing: 8) {
+            Text("\(rows.count) 项结果").shelfType(.label).foregroundStyle(colors.muted)
+            if !selected.isEmpty {
+                ShelfBadge(title: "已选 \(selected.count)", fill: colors.roseContainer, ink: colors.onRoseContainer)
+            }
+            Spacer(minLength: 4)
+            if !rows.isEmpty {
+                Button(allSelected ? "取消全选" : "全选结果") {
+                    m.selected = allSelected ? [] : Set(rows.map(\.id))
+                }
+                .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
+                .help(allSelected ? "清除插件库的选择" : "只选择当前筛选结果")
+            }
+            organizationMenu(selected: selected)
+            Button("安装…", systemImage: "plus") { m.install() }
+                .buttonStyle(ShelfButtonStyle(.tonal, compact: true))
+                .help("安装本地插件（⌘O）")
+            Button("预览停用…", systemImage: "pause.circle") { m.previewLibrary() }
+                .buttonStyle(ShelfButtonStyle(.filled))
+                .disabled(!selected.contains { !m.locked($0.id) })
+        }
+        .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 6)
+        .modifier(ShelfCard(toned: true))
+    }
+
+    private func organizationMenu(selected: [CatalogItem]) -> some View {
+        ShelfMenu(title: "整理目录", symbol: "folder") {
+            Section("在当前用户的格式目录中整理") {
+                ForEach(OrganizationRule.allCases) { rule in
+                    Button("按" + rule.rawValue + "整理所选…") { m.previewOrganization(rule) }.disabled(selected.isEmpty)
                 }
             }
-            HStack {
-                Spacer()
-                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("确认移动 \(plan.moves.count) 项") { m.organize(plan) }
-                    .buttonStyle(.borderedProminent).disabled(plan.moves.isEmpty)
+            Section("在 Finder 中查看标准目录") {
+                Button("打开用户目录") { openRoot(user: true) }
+                Button("打开全机目录") { openRoot(user: false) }
             }
-        }.padding(20).frame(width: 760, height: 470)
+        }.fixedSize()
+    }
+
+    private func inspector(_ selected: [CatalogItem], families: [String: [CatalogItem]]) -> some View {
+        LibraryInspector(selected: selected, familyCount: selected.first.map { families[$0.familyKey]?.count ?? 1 } ?? 0,
+                         edit: { editItem = $0 }, family: { familyItem = $0 },
+                         group: configureGroup, copy: copyPaths)
+            .environmentObject(m)
+    }
+
+    private func configureGroup(_ ids: Set<String>) {
+        groupTargets = ids
+        groupPrompt = true
+    }
+
+    private func copyPaths(_ ids: Set<String>) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(ids.sorted().joined(separator: "\n"), forType: .string)
+    }
+
+    private func openRoot(user: Bool) {
+        let url = m.format.map { m.layout.root($0, user: user) }
+            ?? m.layout.root(.vst3, user: user).deletingLastPathComponent()
+        if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.open(url) }
+        else { m.message = "目录尚未建立：\n" + url.path }
     }
 }

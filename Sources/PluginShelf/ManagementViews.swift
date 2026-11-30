@@ -1,0 +1,303 @@
+import RackCore
+import SwiftUI
+
+struct ReceiptView: View {
+    @EnvironmentObject private var m: Model
+    @Environment(\.shelfColors) private var colors
+    @State private var find = ""
+    @State private var report = false
+
+    var body: some View {
+        Group {
+            if m.scanningReceipts {
+                VStack(spacing: 12) {
+                    ProgressView().controlSize(.regular)
+                    Text(m.receiptProgress).shelfType(.body).foregroundStyle(colors.muted)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .modifier(ShelfCard())
+            } else if m.receipts.isEmpty {
+                ShelfEmptyState(title: "没有识别到音频安装收据", symbol: "doc.text.magnifyingglass",
+                                description: "拖放安装的插件可在插件库管理。")
+                    .modifier(ShelfCard())
+            } else {
+                HSplitView {
+                    receiptIndex
+                        .frame(minWidth: 200, idealWidth: 268, maxWidth: 344)
+                        .padding(.trailing, 5)
+                    receiptDetail
+                        .frame(minWidth: 285, maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.leading, 5)
+                        .layoutPriority(1)
+                }
+            }
+        }
+        .onChange(of: m.selectedPackage) { _, id in m.showPackage(id) }
+        .confirmationDialog("移除系统安装收据？", isPresented: Binding(
+            get: { m.forgetConfirm != nil },
+            set: { if !$0 { m.forgetConfirm = nil } }
+        ), presenting: m.forgetConfirm) { receipt in
+            Button("请求管理员授权", role: .destructive) { m.forget(receipt) }
+        } message: { receipt in
+            Text(receipt.id + "\n这会永久移除 Installer 对此包的登记。重新运行原安装器可以创建新的收据。")
+        }
+        .sheet(isPresented: $report) {
+            TextReport(title: "安装包文件明细", lines: m.details.retained + m.details.files.map { "收据记录  " + $0 })
+        }
+    }
+
+    private var receiptIndex: some View {
+        let receipts = m.receipts.filter {
+            !m.ignored.contains($0.id) && (find.isEmpty || $0.id.localizedCaseInsensitiveContains(find))
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            ShelfSearchField(text: $find, prompt: "查找安装包", label: "查找安装收据")
+                .padding(.horizontal, 11).padding(.top, 11)
+            if receipts.isEmpty {
+                ShelfEmptyState(title: find.isEmpty ? "没有可显示的收据" : "没有匹配的收据", symbol: "doc.text.magnifyingglass")
+            } else {
+                List(receipts, selection: $m.selectedPackage) { receipt in
+                    HStack(alignment: .top, spacing: 8) {
+                        ShelfSymbol(name: "shippingbox", fill: colors.secondaryContainer,
+                                    ink: colors.onSecondaryContainer, size: 28)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(receipt.id).shelfType(.label).lineLimit(2).help(receipt.id)
+                            Text([receipt.version, receipt.date?.formatted(date: .numeric, time: .omitted),
+                                  "\(receipt.plugins.count) 个插件"].compactMap { $0 }.filter { !$0.isEmpty }
+                                .joined(separator: " · "))
+                                .shelfType(.supporting).foregroundStyle(ShelfRowSecondary())
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .tag(receipt.id)
+                    .contextMenu { Button("忽略这张收据") { m.ignore(receipt.id, value: true) } }
+                }
+                .listStyle(.inset).scrollContentBackground(.hidden)
+            }
+        }.modifier(ShelfCard())
+    }
+
+    @ViewBuilder private var receiptDetail: some View {
+        if let id = m.selectedPackage {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(id).shelfType(.title).foregroundStyle(colors.ink).textSelection(.enabled)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("默认勾选插件。预设、设置与独立程序可逐项加入。")
+                        .shelfType(.body).foregroundStyle(colors.muted)
+                }
+                List(m.details.candidates) { candidate in
+                    Toggle(isOn: Binding(
+                        get: { m.packageSelection.contains(candidate.path) },
+                        set: { value in
+                            if value { m.packageSelection.insert(candidate.path) }
+                            else { m.packageSelection.remove(candidate.path) }
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(candidate.role.rawValue + " · " + URL(fileURLWithPath: candidate.path).lastPathComponent)
+                                .shelfType(.body, weight: .medium)
+                            Text(m.displayPath(candidate.path)).shelfType(.supporting).foregroundStyle(ShelfRowSecondary())
+                                .lineLimit(2).truncationMode(.middle).help(candidate.path)
+                        }
+                    }.toggleStyle(.checkbox).disabled(m.locked(candidate.path)).padding(.vertical, 4)
+                }
+                .shelfList()
+                HStack {
+                    ShelfMenu(title: "收据操作", symbol: "ellipsis.circle") {
+                        Button("文件明细") { report = true }
+                        Button("核查并移除收据…") { m.prepareForget() }
+                    }.fixedSize()
+                    Spacer()
+                    Button("预览 \(m.packageSelection.count) 项…", systemImage: "list.bullet.rectangle") { m.previewPackage() }
+                        .buttonStyle(ShelfButtonStyle(.filled)).disabled(m.packageSelection.isEmpty)
+                }
+            }
+            .padding(16)
+            .modifier(ShelfCard(toned: true))
+        } else {
+            ShelfEmptyState(title: "选择一张安装收据", symbol: "doc.text",
+                            description: "右侧会显示安装包可处理的文件。")
+                .modifier(ShelfCard(toned: true))
+        }
+    }
+}
+
+struct HistoryView: View {
+    @EnvironmentObject private var m: Model
+    @Environment(\.shelfColors) private var colors
+    let finder: Bool
+    @State private var batchID: UUID?
+    @State private var ids = Set<UUID>()
+    @State private var confirm = false
+
+    private var batch: Batch? { m.history.first { $0.id == batchID } ?? m.history.first }
+
+    var body: some View {
+        if let batch {
+            let restorableIDs = Set(batch.entries.filter { [.stored, .organized].contains($0.state) }.map(\.id))
+            let allRestorableSelected = !restorableIDs.isEmpty && restorableIDs.isSubset(of: ids)
+            let selectedRestorableIDs = ids.intersection(restorableIDs)
+            VStack(alignment: .leading, spacing: ShelfMetrics.gap) {
+                ShelfMenu(title: batch.date.formatted(date: .abbreviated, time: .shortened) + " · \(batch.entries.count) 项",
+                          symbol: "calendar") {
+                    Picker("操作批次", selection: Binding(get: { batch.id }, set: { batchID = $0; ids = [] })) {
+                        ForEach(m.history) { entryBatch in
+                            Text(entryBatch.date.formatted(date: .abbreviated, time: .standard) + " · \(entryBatch.entries.count) 项")
+                                .tag(entryBatch.id)
+                        }
+                    }.pickerStyle(.inline)
+                }
+                .fixedSize()
+                .accessibilityLabel("操作批次")
+
+                List(batch.entries, selection: $ids) { entry in
+                    historyRow(entry)
+                        .tag(entry.id)
+                        .contextMenu {
+                            if entry.state == .organized, let path = entry.organizedPath {
+                                Button("查看整理后的位置") { m.reveal([path]) }
+                            } else if entry.state == .stored {
+                                Button("查看暂存文件") { m.reveal([Vault(m.layout).payload(batch.id, entry).path]) }
+                            } else if entry.state == .trashed, let path = entry.trashPath {
+                                Button("在废纸篓中显示") { m.reveal([path]) }
+                            } else if entry.state == .restored {
+                                Button("查看已恢复文件") { m.reveal([entry.original]) }
+                            }
+                        }
+                }
+                .shelfList()
+
+                HStack(spacing: 8) {
+                    Text("已选 \(ids.intersection(batch.entries.map(\.id)).count) 项")
+                        .shelfType(.label).foregroundStyle(colors.muted)
+                    Button(allRestorableSelected ? "取消全选" : "全选可恢复项") {
+                        ids = allRestorableSelected ? [] : restorableIDs
+                    }
+                    .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
+                    .disabled(restorableIDs.isEmpty)
+                    Spacer()
+                    Button("移至废纸篓…", systemImage: "trash") { confirm = true }
+                        .buttonStyle(ShelfButtonStyle(.outlined)).disabled(stored(batch).isEmpty)
+                    Button("恢复原位", systemImage: "arrow.uturn.backward") {
+                        m.finish(batch, ids: selectedRestorableIDs, trash: false, finder: finder)
+                    }
+                    .buttonStyle(ShelfButtonStyle(.filled)).disabled(selectedRestorableIDs.isEmpty)
+                }
+                .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 6)
+                .modifier(ShelfCard(toned: true))
+            }
+            .confirmationDialog("将选中的 \(stored(batch).count) 项移至 Finder 废纸篓？", isPresented: $confirm) {
+                Button("移至废纸篓", role: .destructive) { m.finish(batch, ids: stored(batch), trash: true, finder: false) }
+            } message: { Text("此后由 Finder 管理这些文件。清空废纸篓后才能释放磁盘空间。") }
+        } else {
+            ShelfEmptyState(title: "恢复区是空的", symbol: "archivebox", description: "停用和目录整理记录会按批次显示。")
+                .modifier(ShelfCard())
+        }
+    }
+
+    private func historyRow(_ entry: Entry) -> some View {
+        let tone = status(entry.state)
+        return HStack(alignment: .top, spacing: 11) {
+            ShelfSymbol(name: tone.symbol, fill: tone.fill, ink: tone.ink)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(URL(fileURLWithPath: entry.original).lastPathComponent)
+                        .shelfType(.body, weight: .medium)
+                    Spacer()
+                    ShelfBadge(title: entry.state.rawValue, fill: tone.fill, ink: tone.ink)
+                }
+                Text(m.displayPath(entry.original)).shelfType(.supporting).foregroundStyle(ShelfRowSecondary())
+                    .help(entry.original).textSelection(.enabled)
+                if let path = entry.organizedPath, entry.state == .organized {
+                    Text("→ " + m.displayPath(path)).shelfType(.supporting).foregroundStyle(ShelfRowSecondary())
+                        .help(path).textSelection(.enabled)
+                }
+                if !entry.note.isEmpty {
+                    Text(entry.note).shelfType(.supporting).foregroundStyle(colors.error).textSelection(.enabled)
+                }
+            }
+        }.padding(.vertical, 5)
+    }
+
+    private func status(_ state: Entry.State) -> (symbol: String, fill: Color, ink: Color) {
+        switch state {
+        case .stored: return ("pause.circle", colors.primaryContainer, colors.onPrimaryContainer)
+        case .organized: return ("folder", colors.tertiaryContainer, colors.onTertiaryContainer)
+        case .restored: return ("checkmark", colors.tertiaryContainer, colors.onTertiaryContainer)
+        case .trashed: return ("trash", colors.secondaryContainer, colors.onSecondaryContainer)
+        case .planned: return ("clock", colors.secondaryContainer, colors.onSecondaryContainer)
+        case .failed, .missing: return ("exclamationmark", colors.errorContainer, colors.onErrorContainer)
+        }
+    }
+
+    private func stored(_ batch: Batch) -> Set<UUID> {
+        Set(batch.entries.filter { ids.contains($0.id) && $0.state == .stored }.map(\.id))
+    }
+}
+
+struct SnapshotView: View {
+    @EnvironmentObject private var m: Model
+    @Environment(\.shelfColors) private var colors
+    @State private var replace = false
+
+    var body: some View {
+        let changes = m.differences
+        VStack(alignment: .leading, spacing: ShelfMetrics.gap) {
+            HStack(spacing: 8) {
+                Button(m.baseline == nil ? "记录当前清单" : "更新基准…", systemImage: "camera") {
+                    if m.baseline == nil { m.record() }
+                    else { replace = true }
+                }.buttonStyle(ShelfButtonStyle(.filled))
+                Button("导出当前清单…", systemImage: "square.and.arrow.up") { m.export() }
+                    .buttonStyle(ShelfButtonStyle(.tonal))
+                Spacer(minLength: 0)
+                if let base = m.baseline {
+                    Text("基准 · " + base.date.formatted(date: .abbreviated, time: .shortened))
+                        .shelfType(.label).foregroundStyle(colors.muted)
+                        .lineLimit(1).help(base.date.formatted())
+                }
+            }
+            if m.baseline == nil {
+                ShelfEmptyState(title: "先记录安装前的清单", symbol: "square.stack.3d.up",
+                                description: "安装完成后按 ⌘R 刷新，即可查看变化。")
+                    .modifier(ShelfCard())
+            } else if changes.isEmpty {
+                ShelfEmptyState(title: "相对基准没有变化", symbol: "equal.circle")
+                    .modifier(ShelfCard())
+            } else {
+                List(changes) { change in
+                    changeRow(change)
+                }.shelfList()
+            }
+        }
+        .confirmationDialog("用当前扫描覆盖旧基准？", isPresented: $replace) {
+            Button("更新基准") { m.record() }
+        }
+    }
+
+    private func changeRow(_ change: Snapshot.Change) -> some View {
+        let appearance: (title: String, icon: String, fill: Color, ink: Color, version: String?)
+        switch change.kind {
+        case .added:
+            appearance = ("新增", "plus", colors.tertiaryContainer, colors.onTertiaryContainer, nil)
+        case .removed:
+            appearance = ("移除", "minus", colors.secondaryContainer, colors.onSecondaryContainer, nil)
+        case .modified(let from, let to):
+            appearance = ("变更", "arrow.left.arrow.right", colors.primaryContainer, colors.onPrimaryContainer, "\(from) → \(to)")
+        }
+        return HStack(alignment: .top, spacing: 11) {
+            ShelfSymbol(name: appearance.icon, fill: appearance.fill, ink: appearance.ink)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(URL(fileURLWithPath: change.path).lastPathComponent).shelfType(.body, weight: .medium)
+                Text(m.displayPath(change.path)).shelfType(.supporting).foregroundStyle(colors.muted)
+                    .help(change.path).textSelection(.enabled)
+                if let version = appearance.version {
+                    Text(version).shelfType(.label).foregroundStyle(colors.muted).monospacedDigit()
+                }
+            }
+            Spacer()
+            ShelfBadge(title: appearance.title, fill: appearance.fill, ink: appearance.ink)
+        }.padding(.vertical, 5)
+    }
+}

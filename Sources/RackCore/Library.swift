@@ -128,6 +128,7 @@ public func scan(_ layout: Layout) -> Inventory {
                 options: [.skipsHiddenFiles], errorHandler: { url, error in
                     result.warnings.append(url.path + " · " + error.localizedDescription); return true
                 }) else { result.warnings.append("未能读取 " + root.path); continue }
+            let rootDepth = root.pathComponents.count
             for case let url as URL in walker {
                 guard let node = try? Identity.read(url.path) else { continue }
                 let ext = url.pathExtension.lowercased()
@@ -141,7 +142,9 @@ public func scan(_ layout: Layout) -> Inventory {
                 let module = node.isDirectory && format == .vst3 ? (vstModule(url) ?? [:]) : [:]
                 let name = url.deletingPathExtension().lastPathComponent
                 let created = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
-                let metadata = CatalogMetadata(name: name, format: format, info: info, module: module, fileCreated: created)
+                let parentFolders = url.pathComponents.dropFirst(rootDepth).dropLast()
+                let metadata = CatalogMetadata(name: name, format: format, info: info, module: module,
+                                               fileCreated: created, parentFolders: parentFolders)
                 result.plugins.append(Plugin(path: url.path, name: name,
                     format: format, scope: user ? "当前用户" : "全机",
                     version: (info["CFBundleShortVersionString"] ?? info["CFBundleVersion"]) as? String ?? (module["Version"] as? String ?? "—"),
@@ -176,18 +179,41 @@ func vstModule(_ url: URL) -> [String: Any]? {
 }
 
 public struct Snapshot: Codable, Sendable {
+    public struct Change: Identifiable, Sendable {
+        public enum Kind: Sendable {
+            case added, removed, modified(from: String, to: String)
+        }
+
+        public let path: String
+        public let kind: Kind
+        public var id: String { path }
+
+        fileprivate var summary: String {
+            switch kind {
+            case .added: return "＋ 新增  " + path
+            case .removed: return "− 移除  " + path
+            case .modified(let from, let to): return "≈ 变更  " + path + "  (" + from + " → " + to + ")"
+            }
+        }
+    }
+
     public let date: Date
     public let plugins: [Plugin]
     public init(_ plugins: [Plugin]) { date = Date(); self.plugins = plugins }
     public func changes(from old: Snapshot) -> [String] {
+        changeEntries(from: old).map(\.summary)
+    }
+
+    public func changeEntries(from old: Snapshot) -> [Change] {
         let before = Dictionary(uniqueKeysWithValues: old.plugins.map { ($0.path, $0) })
         let after = Dictionary(uniqueKeysWithValues: plugins.map { ($0.path, $0) })
         return Set(before.keys).union(after.keys).sorted().compactMap { path in
             switch (before[path], after[path]) {
-            case (nil, .some): return "＋ 新增  " + path
-            case (.some, nil): return "− 移除  " + path
+            case (nil, .some): return Change(path: path, kind: .added)
+            case (.some, nil): return Change(path: path, kind: .removed)
             case let (a?, b?) where a.name != b.name || a.format != b.format || a.scope != b.scope ||
-                a.version != b.version || a.bundleID != b.bundleID || a.modified != b.modified || a.link != b.link: return "≈ 变更  " + path + "  (" + a.version + " → " + b.version + ")"
+                a.version != b.version || a.bundleID != b.bundleID || a.modified != b.modified || a.link != b.link:
+                return Change(path: path, kind: .modified(from: a.version, to: b.version))
             default: return nil
             }
         }

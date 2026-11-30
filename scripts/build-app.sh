@@ -22,6 +22,9 @@ for arch in "${architectures[@]}"; do
     # Keep the SDK used for linking distinct from the deployment target.
     build_flags=(--build-system native --scratch-path "$scratch_path" --triple "$triple" --sdk "$sdk_path"
         -Xlinker -platform_version -Xlinker macos -Xlinker "$MACOSX_DEPLOYMENT_TARGET" -Xlinker "$sdk_version")
+    if (( ${sdk_version%%.*} >= 27 )); then
+        build_flags+=(-Xswiftc -D -Xswiftc SHELF_MACOS27_SDK)
+    fi
     swift build -c release "${build_flags[@]}" --product PluginShelf
     bin_dir=$(swift build -c release "${build_flags[@]}" --show-bin-path)
     bins+=("$bin_dir/PluginShelf")
