@@ -2,7 +2,7 @@
 
 PluginShelf 帮你回答三个问题：这台 Mac 装了哪些插件？这个安装包装了哪些文件？今天试装的东西，明天怎样撤回？它提供简体中文原生界面，可以按格式批量停用插件、查看 Installer 收据，也可以把暂存的旧版本恢复到原路径。
 
-**系统目标为 macOS 15 和 macOS 27。** 目前本地运行验证使用 macOS 15.5、Apple Silicon。发布包为 arm64 和 x86_64 通用应用。macOS 27 的独立运行验收见下文兼容性一节。
+**macOS 15 和 macOS 27 已完成运行验证。** 本地验证使用 macOS 15.5、Apple Silicon。GitHub Actions 在 macOS 15.8.2 和 27.0.1 上运行同一份 arm64／x86_64 通用 App，并分别运行测试。[运行记录](https://github.com/simonli41/PluginShelf/actions/runs/46352454508)
 
 ![PluginShelf 中文插件库，按名称查看不同格式与版本](docs/plugin-library.png)
 
@@ -185,12 +185,12 @@ shasum -a 256 dist/PluginShelf-universal.zip
 | --- | --- | --- |
 | macOS 15.5，build 24F74，Apple Silicon | Swift 6.1.2、SDK 15.5，Debug 和 Release 构建，Launch Services 启动并确认可见主窗口，隔离目录工作流测试，本机只读清单和收据抽查 | 写入测试使用自建临时插件。没有用参考 App 卸载生产插件。 |
 | Intel 架构 | 从最终 ZIP 解出后，x86_64 切片经 Rosetta 在 macOS 15.5 上成功完成只读扫描，arm64 原生运行返回相同计数；两切片最低部署版本均为 15.0 | Intel 硬件验收应记录对应机型与系统版本。 |
-| macOS 27，Apple Silicon | 采用从 macOS 15 起可用的公开 API，提供真实主机版本断言、源码构建、测试及同一发布二进制的扫描检查 | 当前记录没有 27 本机运行结果；GitHub Actions 的实际日志用于补足这一项。 |
+| macOS 27.0.1，build 26A434，Apple Silicon | GitHub Actions 的系统版本断言、源码构建、测试及同一通用二进制的启动与扫描检查均已通过 | 27 上的图形外观和管理员弹窗仍需交互验收。[运行记录](https://github.com/simonli41/PluginShelf/actions/runs/46352454508) |
 | 管理员交互 | 应用内提供 Finder 协助移动与独立的收据移除确认，地址和包 ID 以进程参数传递 | 本地测试没有对真实管理员目录执行写入，也没有实际遗忘用户的收据。权限弹窗、用户取消及恢复建议在一次性测试环境人工验收。 |
 
 Apple 已发布 macOS 27 Golden Gate SDK 及系统变更说明。兼容性记录应同时注明构建 SDK、最低部署目标和实际运行的系统版本。[Apple macOS 27 Release Notes](https://developer.apple.com/documentation/macos-release-notes/macos-27-release-notes)
 
-工作流位于 [macOS 兼容性检查](.github/workflows/macos.yml)。macOS 27 作业还会使用 Xcode 官方 macOS 27 SDK 生成独立的 arm64 App。界面采用标准 SwiftUI 侧栏、窗口工具栏和原生搜索，随运行系统采用相应外观。[Apple Liquid Glass 指南](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)构建任务在 macOS 15 打包并上传 ZIP，两个验证任务各自解出**同一份 ZIP**，核验签名并运行只读扫描。同时，它们各自在本机运行源码测试及 Release 构建。27 使用 GitHub 提供的 `xcode-27` 标签，并显式断言 `sw_vers` 返回的主版本为 27；镜像标签变更或宿主不符会在日志中暴露。应以实际绿色运行记录更新上表。[GitHub 托管运行器标签](https://github.com/actions/runner-images/blob/main/README.md)
+工作流位于 [macOS 兼容性检查](.github/workflows/macos.yml)。macOS 27 作业还会用 Xcode 官方 macOS 27 SDK 生成独立 arm64 App，并通过 Mach-O 的 SDK 版本字段核实链接结果。界面采用标准 SwiftUI 侧栏、窗口工具栏和原生搜索，随运行系统采用相应外观。[Apple Liquid Glass 指南](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)构建任务在 macOS 15 打包并上传 ZIP，两个验证任务各自解出**同一份 ZIP**，核验签名并运行只读扫描。同时，它们各自在本机运行源码测试及 Release 构建。27 使用 GitHub 提供的 `xcode-27` 标签，并显式断言 `sw_vers` 返回的主版本为 27；镜像标签变更或宿主不符会在日志中暴露。应以实际绿色运行记录更新上表。[GitHub 托管运行器标签](https://github.com/actions/runner-images/blob/main/README.md)
 
 ### 测试复现
 

@@ -49,7 +49,9 @@ jobs:
           test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" = "27"
           BUILD_ARCHS=arm64 DIST_DIR=dist/sdk27 scripts/build-app.sh
           app=dist/sdk27/PluginShelf.app
-          xcrun vtool -show-build "$app/Contents/MacOS/PluginShelf"
+          build_info="$(xcrun vtool -show-build "$app/Contents/MacOS/PluginShelf")"
+          printf '%s\n' "$build_info"
+          printf '%s\n' "$build_info" | awk '$1 == "sdk" && $2 ~ /^27[.]/ { ok = 1 } END { exit !ok }'
           "$app/Contents/MacOS/PluginShelf" --check
       - uses: actions/upload-artifact@v4
         if: matrix.major == '27'
