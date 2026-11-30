@@ -3,6 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=15.0
 sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
+sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
+scratch_path=".build/packaging-sdk-$sdk_version"
 export SDKROOT="$sdk_path"
 build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
@@ -16,9 +18,12 @@ if [[ "${#architectures[@]}" -eq 1 ]]; then
 fi
 bins=()
 for arch in "${architectures[@]}"; do
-    triple="$arch-apple-macosx15.0"
-    swift build -c release --triple "$triple" --sdk "$sdk_path" --product PluginShelf
-    bin_dir=$(swift build -c release --triple "$triple" --sdk "$sdk_path" --show-bin-path)
+    triple="$arch-apple-macosx$MACOSX_DEPLOYMENT_TARGET"
+    # Keep the SDK used for linking distinct from the deployment target.
+    build_flags=(--build-system native --scratch-path "$scratch_path" --triple "$triple" --sdk "$sdk_path"
+        -Xlinker -platform_version -Xlinker macos -Xlinker "$MACOSX_DEPLOYMENT_TARGET" -Xlinker "$sdk_version")
+    swift build -c release "${build_flags[@]}" --product PluginShelf
+    bin_dir=$(swift build -c release "${build_flags[@]}" --show-bin-path)
     bins+=("$bin_dir/PluginShelf")
 done
 lipo -create "${bins[@]}" -output "$bundle/Contents/MacOS/PluginShelf"
