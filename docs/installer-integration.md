@@ -49,4 +49,8 @@ DIST_DIR=dist/PluginShelf-0.4.7-FullInstallerShelf scripts/build-app.sh
 
 完整工作区的本机验收使用 macOS 15.5。原插件库的浅色、深色和紧凑布局，以及安装收据页，与上一个 0.4.7 集成包的同组合成截图逐像素一致。通用 ZIP 可解压校验签名，分发目录的 `SHA256SUMS.txt` 可用 `shasum -a 256 -c SHA256SUMS.txt` 复核。
 
+2026-12-01 在本机对完整版本运行 24 项 PluginShelf 测试和 19 项 InstallerShelf 测试，全部通过。独立版入口可单独编译。从 ZIP 解压后已校验双架构签名，并用 Apple Silicon 原生与 Rosetta 分别运行 `--check`，两次输出均与原版 0.4.7 一致。应用图标与原版逐字节相同，Launch Services 打开交付包后已确认主窗口可见。
+
+提交 `bb43016` 的通用打包、macOS 15.8.2 和 macOS 27.0.1 三个 CI 作业均通过。两台验证机都运行了主包及 InstallerShelf 的测试，包括实际挂载并卸载临时 DMG，并验证同一通用包。macOS 27 作业另用 27.0 SDK 构建了 arm64 应用并核对可执行文件的 SDK 标记。 [本次 GitHub Actions 记录与构建产物](https://github.com/simonli41/PluginShelf/actions/runs/46620304344)
+
 此前的简化版本在 `421dcf1` 完成侧栏分组。「资源库」包括插件库、安装收据、安装包，「维护」包括恢复区、清单对比。该阶段的 macOS 15、macOS 27 和通用打包记录可供回溯。 [前一版 CI 记录](https://github.com/simonli41/PluginShelf/actions/runs/46612847448)
