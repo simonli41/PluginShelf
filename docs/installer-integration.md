@@ -22,3 +22,5 @@
 2026-12-01 在 macOS 15.5 上运行两个包，共通过 24 项主包测试和 14 项 InstallerShelf 测试。已从 ZIP 解压应用并校验签名，Apple Silicon 原生与 Rosetta 扫描输出均与原版 0.4.7 一致。通过 Launch Services 打开集成版后已确认主窗口可见。
 
 应用版本为 0.4.7（13）。打包图标与原版文件的 SHA-256 相同。对比两边同一组合成插件的浅色和深色截图，主内容区的标题、搜索栏和格式按钮逐像素一致。侧栏按用户提供的示例分成两组，各行继续使用 0.4.7 原有的高亮与图标样式。
+
+分组后的代码提交为 `421dcf1`。原版发布工作流的通用打包、macOS 15 验证和 macOS 27 验证均通过，后者也完成了使用 macOS 27 SDK 的 arm64 打包。本机交付的 ZIP 摘要可在同目录用 `shasum -a 256 -c SHA256SUMS.txt` 复核。 [GitHub Actions 验收记录](https://github.com/simonli41/PluginShelf/actions/runs/46612847448)
