@@ -117,7 +117,7 @@ private func plist(_ values: [String: Any]) throws -> String {
     #expect(result.verdict == .unknown && result.evidence.contains(where: { $0.contains("已变化") }))
 }
 
-@MainActor @Test func inspectsOnlyRequestedDiskImagesAndDetachesOwnVolume() async throws {
+@Test func inspectsOnlyRequestedDiskImagesAndDetachesOwnVolume() async throws {
     let f = try ShelfFixture()
     let contents = f.base.appendingPathComponent("ImageContents")
     try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
@@ -134,15 +134,7 @@ private func plist(_ values: [String: Any]) throws -> String {
     let unopened = try await inspect(f, "Delivery.zip")
     #expect(unopened.verdict == .unknown && unopened.hasEmbeddedDiskImage)
     #expect(try await inspect(f, "Delivery.zip", diskImage: true).formats == ["VST3"])
-    let model = ShelfModel(store: f.store)
-    try #require(await model.readSnapshot())
-    let wrapper = try #require(model.snapshot?.downloads.first { $0.name == "Delivery.zip" })
-    await model.checkAudio(wrapper, on: .inbox)
-    #expect(model.audioResult(wrapper, on: .inbox).hasEmbeddedDiskImage)
-    model.startPluginRecognition()
-    let report = try await finishedRecognition(model)
-    #expect(Set(report.groups[.confirmed]?.map(\.item.name) ?? []) == ["Tools.dmg", "Delivery.zip"])
-    #expect(model.audioResult(wrapper, on: .inbox).formats == ["VST3"])
+    try await checkImageBatch(f)
     let tool = Process()
     tool.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
     tool.arguments = ["info", "-plist"]
@@ -154,6 +146,18 @@ private func plist(_ values: [String: Any]) throws -> String {
     let info = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
     let images = try #require(info["images"] as? [[String: Any]])
     #expect(images.allSatisfy { ($0["image-path"] as? String).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() != image.resolvingSymlinksInPath() } ?? true })
+}
+
+@MainActor private func checkImageBatch(_ f: ShelfFixture) async throws {
+    let model = ShelfModel(store: f.store)
+    try #require(await model.readSnapshot())
+    let wrapper = try #require(model.snapshot?.downloads.first { $0.name == "Delivery.zip" })
+    await model.checkAudio(wrapper, on: .inbox)
+    #expect(model.audioResult(wrapper, on: .inbox).hasEmbeddedDiskImage)
+    model.startPluginRecognition()
+    let report = try await finishedRecognition(model)
+    #expect(Set(report.groups[.confirmed]?.map(\.item.name) ?? []) == ["Tools.dmg", "Delivery.zip"])
+    #expect(model.audioResult(wrapper, on: .inbox).formats == ["VST3"])
 }
 
 @MainActor @Test func refreshedWorkspaceReclassifiesReplacementsAndFiledItems() async throws {
