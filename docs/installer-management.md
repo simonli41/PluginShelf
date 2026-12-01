@@ -63,3 +63,17 @@ scripts/build-installer-pkg.py
 | --- | --- |
 | `dist/PluginShelf-universal.zip` | `363e54d741fb56592ebef4bda15a4de913f0a486abab56d219c26a988636d199` |
 | `dist/PluginShelf-0.4.7-universal.pkg` | `c5de3af69b3672024f22009046076c7c5a32df1c56fcf55238b256ccd22f4ce0` |
+
+## 交付验收
+
+实现提交为 `7ec41768f48d7136b5ed9a4a625e4bd782e7c646`，父提交为封存的 0.4.7。各验证环境的结果如下。[该提交的 GitHub Actions 运行记录](https://github.com/simonli41/PluginShelf/actions/runs/46638993866)
+
+| 环境 | 实际运行结果 |
+| --- | --- |
+| 本机 macOS 15.5 | 打开分发 App 后观察到该进程的主窗口。分别以 arm64 与 x86_64 运行从 ZIP 解出的二进制，两次 `--check` 输出与封存 App 完全一致。对照时均识别 317 个插件、0 条扫描警告。实时收据测试读到 55 张音频安装收据。 |
+| GitHub macOS 15.8.2 | 使用 Swift 6.1.2 与 SDK 15.5。测试、Release 编译、通用包签名和从通用包启动自检均成功。 |
+| GitHub macOS 27.0.1 | 使用 Swift 6.4 与 SDK 27.0。相同的通用包启动自检成功，另外独立构建并运行了 SDK 27 的 arm64 App。`vtool` 确认其最低系统为 15.0、链接 SDK 为 27.0。 |
+
+GitHub 三项作业全部通过。真实桌面点击、真实用户插件和收据读取、Finder 废纸篓三个可选用例已在本机启用并运行。SDK 27 产物内的 `PluginShelf-arm64.zip` SHA-256 为 `c53e2248f08c3681957124290da72abe77557fe8fc4aea30bd6c3b759408fa60`。[SDK 27 构建产物](https://github.com/simonli41/PluginShelf/actions/runs/46638993866/artifacts/15484596038)
+
+本次本地交付包括可直接打开的 App、通用 ZIP 和 PKG。PKG 的 `pkgutil --check-signature` 结果为无签名。此前单独保留的音频插件判定源码、样本和集成说明位于本机维护资源包 `InstallerShelf-AudioRecognition-bb43016.zip`，SHA-256 为 `22c14a5cec656dd1dd7d57778cb32655078c12234b32561ee13e773621920a23`。
