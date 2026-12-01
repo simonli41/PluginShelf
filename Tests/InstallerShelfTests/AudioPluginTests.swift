@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import InstallerShelfCore
 import InstallerShelfWorkflow
@@ -14,7 +15,8 @@ private func runTool(_ executable: String, _ arguments: [String], in directory: 
     try #require(tool.terminationStatus == 0)
 }
 
-private func buildPackage(_ fixture: ShelfFixture, name: String, files: [String], location: String = "/") throws -> URL {
+private func buildPackage(_ fixture: ShelfFixture, name: String, files: [String], location: String = "/",
+                          identifier: String = "test.installershelf." + UUID().uuidString) throws -> URL {
     let root = fixture.base.appendingPathComponent(UUID().uuidString)
     for file in files {
         let url = root.appendingPathComponent(file)
@@ -22,7 +24,7 @@ private func buildPackage(_ fixture: ShelfFixture, name: String, files: [String]
         try Data("test fixture".utf8).write(to: url)
     }
     let output = fixture.downloads.appendingPathComponent(name)
-    try runTool("/usr/bin/pkgbuild", ["--root", root.path, "--identifier", "test.installershelf." + UUID().uuidString,
+    try runTool("/usr/bin/pkgbuild", ["--root", root.path, "--identifier", identifier,
                                      "--version", "1", "--install-location", location, output.path])
     return output
 }
@@ -115,7 +117,7 @@ private func plist(_ values: [String: Any]) throws -> String {
     #expect(result.verdict == .unknown && result.evidence.contains(where: { $0.contains("已变化") }))
 }
 
-@Test func inspectsOnlyRequestedDiskImagesAndDetachesOwnVolume() async throws {
+@MainActor @Test func inspectsOnlyRequestedDiskImagesAndDetachesOwnVolume() async throws {
     let f = try ShelfFixture()
     let contents = f.base.appendingPathComponent("ImageContents")
     try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
@@ -132,6 +134,15 @@ private func plist(_ values: [String: Any]) throws -> String {
     let unopened = try await inspect(f, "Delivery.zip")
     #expect(unopened.verdict == .unknown && unopened.hasEmbeddedDiskImage)
     #expect(try await inspect(f, "Delivery.zip", diskImage: true).formats == ["VST3"])
+    let model = ShelfModel(store: f.store)
+    try #require(await model.readSnapshot())
+    let wrapper = try #require(model.snapshot?.downloads.first { $0.name == "Delivery.zip" })
+    await model.checkAudio(wrapper, on: .inbox)
+    #expect(model.audioResult(wrapper, on: .inbox).hasEmbeddedDiskImage)
+    model.startPluginRecognition()
+    let report = try await finishedRecognition(model)
+    #expect(Set(report.groups[.confirmed]?.map(\.item.name) ?? []) == ["Tools.dmg", "Delivery.zip"])
+    #expect(model.audioResult(wrapper, on: .inbox).formats == ["VST3"])
     let tool = Process()
     tool.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
     tool.arguments = ["info", "-plist"]
@@ -187,4 +198,142 @@ private func plist(_ values: [String: Any]) throws -> String {
     }
     model.scope = .ready
     #expect(model.checkedItems.map(\.name) == ["Suite"])
+}
+
+@MainActor private func finishedRecognition(_ model: ShelfModel) async throws -> PluginRecognitionReport {
+    let report = try #require(model.recognitionReport)
+    let deadline = ContinuousClock.now + .seconds(60)
+    while model.busy != nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    try #require(!report.isRunning && model.busy == nil)
+    return report
+}
+
+@Test func offlineProductNamesAndKeywordsExplainUncertainInstallersWithoutPromotingAccessories() async throws {
+    let f = try ShelfFixture()
+    let suspects = [
+        ("FabFilter_Pro-Q_4.pkg", "FabFilter Pro-Q"), ("XferRecordsSerum.pkg", "Serum"),
+        ("SERUM2_Installer.pkg", "Serum 2"), ("Serum.pkg", "Serum"), ("valhallavintageverb-macos.pkg", "Valhalla VintageVerb"),
+        ("uhe-Diva-mac.pkg", "u-he Diva"), ("Native Instruments Kontakt 8.pkg", "Kontakt"),
+        ("全新虚拟乐器安装程序.pkg", "虚拟乐器"), ("Studio Audio_Plug-In.pkg", "audio plug-in")
+    ]
+    for (name, expected) in suspects {
+        try f.file(name, contents: "opaque")
+        let result = try await inspect(f, name)
+        #expect(result.verdict == .possible && result.formats.isEmpty, "\(name) → \(result)")
+        #expect(result.evidence.contains { $0.contains(name) && $0.contains(expected) })
+    }
+    for name in ["Xfer Serum 2 Presets.pkg", "Kontakt 8 音色库.pkg", "VST3 Manual.pkg", "u-he.pkg",
+                 "Native Access.pkg", "Diva.pkg", "notkontakt.pkg", "AfterClapping.pkg", "Sample Player.pkg"] {
+        try f.file(name, contents: "opaque")
+        #expect(try await inspect(f, name).verdict == .unknown, "\(name) 只说明内容无法读取")
+    }
+    try f.zip("Serum 2.zip", entries: ["Bank/Preset.fxp": "preset", "Instructions.pdf": "manual"])
+    #expect(try await inspect(f, "Serum 2.zip").verdict == .notFound)
+    try f.zip("Bundle.zip", entries: ["Installers/FabFilter Pro-Q 4.pkg": "opaque"])
+    let nested = try await inspect(f, "Bundle.zip")
+    #expect(nested.verdict == .possible && nested.evidence.contains { $0.contains("FabFilter Pro-Q 4.pkg") })
+    try f.zip("Bank for Kontakt.zip", entries: ["Kontakt 8.pkg": "opaque"])
+    #expect(try await inspect(f, "Bank for Kontakt.zip").verdict == .unknown)
+    try f.zip("Bootstrap.zip", entries: ["Kontakt 8.app/Contents/MacOS/Installer": "executable"])
+    #expect(try await inspect(f, "Bootstrap.zip").verdict == .possible)
+    _ = try buildPackage(f, name: "Install.pkg", files: ["Applications/Install.app/Contents/MacOS/Install"],
+                         identifier: "com.fabfilter.ProQ4")
+    let branded = try await inspect(f, "Install.pkg")
+    #expect(branded.verdict == .possible && branded.evidence.contains { $0.contains("安装包标识「com.fabfilter.ProQ4」") })
+    try f.zip("Serum 2 Presets.zip", entries: ["Real.clap/Contents/MacOS/Real": "fixture"])
+    let actual = try await inspect(f, "Serum 2 Presets.zip")
+    #expect(actual.formats == ["CLAP"] && actual.verdict == .confirmed)
+}
+
+@MainActor @Test func oneClickScansBothLocationsWithFiltersKeepsChecksAndShowsDistinctEvidence() async throws {
+    let f = try ShelfFixture()
+    let name = "Collection.zip"
+    try f.zip(name, entries: ["Tone.vst3/Contents/MacOS/Tone": "fixture"])
+    let old = try #require(try await f.store.snapshot().downloads.first)
+    try #require(try await f.store.archive([old]).count == 1)
+    try f.zip(name, entries: ["Samples/Loop.wav": "loop"])
+    try f.file("Opaque.pkg")
+    try f.file("Keep.clap/Contents/MacOS/Keep")
+    let kept = try #require(try await f.store.snapshot().downloads.first { $0.name == "Keep.clap" })
+    try await f.store.setRetained(true, item: kept)
+    let state = f.stateDirectory.appendingPathComponent("State.json")
+    let journal = try Data(contentsOf: state)
+    let model = ShelfModel(store: f.store)
+    try #require(await model.readSnapshot())
+    let unchecked = try #require(model.snapshot?.downloads.first { $0.name == "Opaque.pkg" })
+    model.setChecked(false, for: unchecked)
+    model.scope = .kept
+    model.format = .disk
+    model.query = "no such filename"
+    model.selectedItemID = unchecked.id
+    try f.file("FabFilter-Pro-Q4.pkg")
+    try f.file("Incomplete.dmg.part")
+    #expect(model.visibleRows.isEmpty)
+    model.startPluginRecognition()
+    let initialID = try #require(model.recognitionReport?.id)
+    model.startPluginRecognition()
+    let report = try await finishedRecognition(model)
+    #expect(report.pendingDownloads == 1)
+    #expect(report.id == initialID && report.phase == .complete && report.total == 5 && report.completed == 5)
+    let confirmed = report.groups[.confirmed] ?? []
+    #expect(Set(confirmed.map(\.item.name)) == ["Keep.clap", name])
+    let archived = try #require(confirmed.first { $0.page == .archive })
+    let plain = try #require(report.groups[.notFound]?.first)
+    #expect(archived.item.name == plain.item.name && archived.url != plain.url)
+    #expect(archived.inspection.formats == ["VST3"] && plain.page == .inbox)
+    #expect(report.groups[.possible]?.first?.item.name == "FabFilter-Pro-Q4.pkg")
+    #expect(report.groups[.unknown]?.first?.item.name == "Opaque.pkg")
+    #expect(model.audioResult(archived.item, on: .archive) == archived.inspection)
+    #expect(model.audioResult(plain.item, on: .inbox) == plain.inspection)
+    #expect(model.scope == .kept && model.format == .disk && model.query == "no such filename")
+    #expect(model.selectedItemID == unchecked.id && !model.isChecked(unchecked) && model.visibleRows.isEmpty)
+    #expect(try Data(contentsOf: state) == journal)
+}
+
+@MainActor @Test func stoppedAndFailedDiscoveryCanBeRetriedAndAnUnavailableArchiveIsReported() async throws {
+    let f = try ShelfFixture()
+    let model = ShelfModel(store: f.store)
+    model.startPluginRecognition()
+    model.stopPluginRecognition()
+    let stopped = try await finishedRecognition(model)
+    #expect(stopped.phase == .stopped && stopped.completed == 0)
+    model.startPluginRecognition()
+    let empty = try await finishedRecognition(model)
+    #expect(empty.phase == .complete && empty.total == 0 && empty.archiveWarning == nil && empty.id != stopped.id)
+    #expect(!FileManager.default.fileExists(atPath: f.locations.archive.path))
+    try f.file(ShelfLocations.archiveName)
+    try f.zip("Real.zip", entries: ["Real.vst3/Contents/MacOS/Real": "fixture"])
+    model.startPluginRecognition()
+    let partial = try await finishedRecognition(model)
+    #expect(partial.phase == .complete && partial.archiveWarning != nil && partial.groups[.confirmed]?.count == 1)
+    let moved = f.base.appendingPathComponent("Unavailable")
+    try FileManager.default.moveItem(at: f.downloads, to: moved)
+    model.startPluginRecognition()
+    let failed = try await finishedRecognition(model)
+    if case let .failed(message) = failed.phase { #expect(!message.isEmpty) } else { Issue.record("目录错误应显示失败状态") }
+    try FileManager.default.moveItem(at: moved, to: f.downloads)
+    model.startPluginRecognition()
+    let recovered = try await finishedRecognition(model)
+    #expect(recovered.phase == .complete && recovered.completed == 1 && model.loadError == nil)
+}
+
+@MainActor @Test func stoppingMidBatchPreservesOnlyCompletedItemsAndRescanFindsTheRest() async throws {
+    let f = try ShelfFixture()
+    try f.zip("A.zip", entries: ["Keys.clap/Contents/MacOS/Keys": "fixture"])
+    try f.file("B.pkg", contents: "opaque")
+    let model = ShelfModel(store: f.store)
+    model.startPluginRecognition()
+    let report = try #require(model.recognitionReport)
+    let stop = report.$currentName.sink { name in
+        if name == "B.pkg" { model.stopPluginRecognition() }
+    }
+    _ = try await finishedRecognition(model)
+    stop.cancel()
+    #expect(report.phase == .stopped && report.total == 2 && report.completed == 1)
+    let entry = try #require(report.groups[.confirmed]?.first)
+    #expect(entry.item.name == "A.zip" && model.audioResult(entry.item, on: .inbox).formats == ["CLAP"])
+    model.startPluginRecognition()
+    let retried = try await finishedRecognition(model)
+    #expect(retried.id != report.id && retried.phase == .complete && retried.completed == 2)
+    #expect(retried.groups[.unknown]?.first?.item.name == "B.pkg")
 }

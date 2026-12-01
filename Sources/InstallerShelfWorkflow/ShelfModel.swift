@@ -141,6 +141,8 @@ public final class ShelfModel: ObservableObject {
     @Published public private(set) var audioGeneration = 0
     @Published private var audioResults: [URL: AudioPluginInspection] = [:]
     @Published private var audioWork: [URL: Task<AudioPluginInspection, Never>] = [:]
+    @Published public var recognitionReport: PluginRecognitionReport?
+    private var recognitionTask: Task<Void, Never>?
     private let audioInspector = AudioPluginInspector()
     private let store: ShelfStore
     public var locations: ShelfLocations { store.locations }
@@ -263,7 +265,7 @@ public final class ShelfModel: ObservableObject {
 
     public func checkAudio(_ item: InstallerItem, on page: ShelfPage, includingDiskImage: Bool = false) async {
         let url = itemURL(item, on: page)
-        guard !Task.isCancelled, !item.isDiskImage || includingDiskImage else { return }
+        guard recognitionTask == nil, !Task.isCancelled, !item.isDiskImage || includingDiskImage else { return }
         let items = page == .archive ? snapshot?.archived : snapshot?.downloads
         guard let current = items?.first(where: { $0.id == item.id }), current.identity == item.identity,
               current.modified == item.modified, current.bytes == item.bytes else { return }
@@ -282,6 +284,60 @@ public final class ShelfModel: ObservableObject {
         audioWork[url] = nil
     }
 
+    public func startPluginRecognition() {
+        guard busy == nil else { return }
+        let report = PluginRecognitionReport()
+        recognitionReport = report
+        busy = "正在识别插件安装包"
+        invalidateAudioResults()
+        recognitionTask = Task {
+            var completedResults: [URL: AudioPluginInspection] = [:]
+            defer {
+                audioResults = completedResults
+                recognitionTask = nil
+                busy = nil
+                audioGeneration += 1
+            }
+            do {
+                try Task.checkCancellation()
+                let updated = try await store.snapshot()
+                try Task.checkCancellation()
+                apply(updated)
+                if case let .unavailable(reason) = updated.availability {
+                    report.archiveWarning = "无法检查归档文件夹。" + reason
+                }
+                report.pendingDownloads = updated.pendingDownloads
+                report.total = updated.downloads.count + updated.archived.count
+                report.phase = .scanning
+                for (page, items) in [(ShelfPage.inbox, updated.downloads), (.archive, updated.archived)] {
+                    for item in items.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
+                        try Task.checkCancellation()
+                        let url = itemURL(item, on: page)
+                        report.currentName = item.name
+                        let inspection = await audioInspector.inspect(item, at: url, includingDiskImage: true)
+                        try Task.checkCancellation()
+                        completedResults[url] = inspection
+                        report.append(.init(url: url, item: item, page: page, inspection: inspection))
+                    }
+                }
+                report.phase = .complete
+            } catch is CancellationError {
+                report.phase = .stopped
+            } catch {
+                let message = Self.scanMessage(error)
+                report.phase = .failed(message)
+                loadError = message
+                snapshot = nil
+            }
+        }
+    }
+
+    public func stopPluginRecognition() {
+        guard let recognitionTask else { return }
+        recognitionReport?.phase = .stopping
+        recognitionTask.cancel()
+    }
+
     public func reveal(_ item: InstallerItem, on page: ShelfPage) {
         NSWorkspace.shared.activateFileViewerSelecting([itemURL(item, on: page)])
     }
@@ -295,24 +351,32 @@ public final class ShelfModel: ObservableObject {
 
     @discardableResult
     public func readSnapshot() async -> Bool {
-        defer {
-            for task in audioWork.values { task.cancel() }
-            audioWork.removeAll()
-            audioResults.removeAll()
-            audioGeneration += 1
+        if let recognitionTask {
+            await recognitionTask.value
         }
+        defer { invalidateAudioResults() }
         do {
-            let updated = try await store.snapshot()
-            let identities = Dictionary(uniqueKeysWithValues: updated.downloads.map { ($0.id, $0.identity) })
-            checks = checks.filter { identities[$0.key] == $0.value.identity }
-            snapshot = updated
-            loadError = nil
+            apply(try await store.snapshot())
             return true
         } catch {
             snapshot = nil
             loadError = Self.scanMessage(error)
             return false
         }
+    }
+
+    private func apply(_ updated: ShelfSnapshot) {
+        let identities = Dictionary(uniqueKeysWithValues: updated.downloads.map { ($0.id, $0.identity) })
+        checks = checks.filter { identities[$0.key] == $0.value.identity }
+        snapshot = updated
+        loadError = nil
+    }
+
+    private func invalidateAudioResults() {
+        for task in audioWork.values { task.cancel() }
+        audioWork.removeAll()
+        audioResults.removeAll()
+        audioGeneration += 1
     }
 
     private func perform(_ status: String, action: @escaping (ShelfStore) async throws -> ShelfNotice) {

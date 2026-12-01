@@ -40,7 +40,7 @@ struct ZipInstaller {
               let entries = try read(at: directory.offset, count: Int(directory.size)) else { return false }
         var offset = 0
         for _ in 0..<directory.count {
-            guard offset + Self.entrySize <= entries.count,
+            guard !Task.isCancelled, offset + Self.entrySize <= entries.count,
                   entries.u32(offset) == 0x02014b50 else { return false }
 
             let nameLength = Int(entries.u16(offset + 28))

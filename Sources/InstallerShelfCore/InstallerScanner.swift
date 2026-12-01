@@ -20,6 +20,7 @@ enum InstallerScanner {
         var pending = temporary.count
         var items: [InstallerItem] = []
         for name in names where name != ShelfLocations.archiveName && !temporary.matches(name) {
+            try Task.checkCancellation()
             if let selectedNames, !selectedNames.contains(name) { continue }
             guard let info = try? root.info(name), info.identity.device == root.device else { continue }
             let suffix = suffix(of: name)
@@ -64,6 +65,7 @@ enum InstallerScanner {
             }
         }
         return try root.names().compactMap { name in
+            try Task.checkCancellation()
             guard let info = try? root.info(name), info.identity.device == root.device,
                   info.isRegular || info.isDirectory else { return nil }
             let suffix = suffix(of: name)

@@ -155,6 +155,18 @@ import Testing
     try await settleInstallers(installers)
     #expect(installers.notice?.issues.isEmpty == true)
     #expect(try await store.snapshot().history.first { $0.id == orbitBatch }?.entries.allSatisfy(\.isRestored) == true)
+    if let previews {
+        try write("FabFilter Pro-Q 4.pkg", "opaque package")
+        try write("Moss Echo.clap/Contents/MacOS/Moss Echo", "fixture")
+        installers.startPluginRecognition()
+        try await settleInstallers(installers)
+        let report = try #require(installers.recognitionReport)
+        #expect(report.groups[.confirmed]?.count == 2 && report.groups[.possible]?.count == 1)
+        try await render(PluginRecognitionSheet(report: report), defaults: defaults,
+                         in: previews.appendingPathComponent("plugin-recognition.png"),
+                         width: 650, height: 465, installers: installers)
+        installers.recognitionReport = nil
+    }
     installers.focusSearch()
     #expect(installers.page == .inbox && installers.searchRequest != nil)
     plugins.page = .library

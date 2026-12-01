@@ -9,6 +9,7 @@ public actor AudioPluginInspector {
         let changed = AudioPluginInspection(verdict: .unknown, formats: [], evidence: ["项目已变化或移走，请刷新后检查。"])
         guard url.lastPathComponent == item.name, let parent = try? DiskDirectory(url.deletingLastPathComponent()),
               (try? parent.info(item.name)) == item.disk else { return changed }
+        guard item.canInspectAudio else { return .unsupported }
         if item.isDiskImage && !includingDiskImage { return .initial(for: item) }
 
         let scan = AudioContentScan(includingDiskImages: includingDiskImage)
@@ -112,6 +113,9 @@ private final class AudioContentScan {
             guard let member = entries[manifest], let xml = memberData(member, in: url, limit: plistLimit),
                   let doc = try? XMLDocument(data: xml, options: .nodeLoadExternalEntitiesNever),
                   let package = doc.rootElement() else { continue }
+            if let identifier = package.attribute(forName: "identifier")?.stringValue, identifier.utf8.count <= 255 {
+                evidence.hint(from: identifier, source: "安装包标识")
+            }
             let location = package.attribute(forName: "install-location")?.stringValue ?? "/"
             let root = AudioEvidence.components(location.trimmingCharacters(in: CharacterSet(charactersIn: "/"))) ?? []
             if manifests.count == 1 { installRoot = root }
