@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import os
 import Testing
@@ -255,6 +256,31 @@ func readRealCatalogAndReceipts() throws {
     #expect(throws: (any Error).self) { try receipts.checkForget(package, layout: f.layout) }
     try f.fm.removeItem(at: support)
     try receipts.checkForget(package, layout: f.layout)
+}
+
+@Test func aChildProcessDoesNotKeepTheVaultLocked() throws {
+    let f = try Fixture(), plugin = try f.plugin(), vault = Vault(f.layout)
+    var child: pid_t = 0
+    defer {
+        if child > 0 {
+            _ = kill(child, SIGKILL)
+            _ = waitpid(child, nil, 0)
+        }
+    }
+    var spawnResult: Int32 = -1
+    let batch = try vault.stage([Candidate(plugin.path)], progress: { _ in
+        let executable = "/bin/sleep"
+        let command = strdup(executable)
+        let seconds = strdup("15")
+        defer { free(command); free(seconds) }
+        var arguments = [command, seconds, nil]
+        var environment: [UnsafeMutablePointer<CChar>?] = [nil]
+        spawnResult = posix_spawn(&child, executable, nil, nil, &arguments, &environment)
+    })
+    try #require(spawnResult == 0 && child > 0 && kill(child, 0) == 0)
+    let restored = try vault.finish(batch.id, entries: [batch.entries[0].id], trash: false)
+    #expect(restored.entries[0].state == .restored)
+    #expect(f.fm.fileExists(atPath: plugin.path))
 }
 
 @Test func damagedManifestDoesNotHideHealthyHistory() throws {

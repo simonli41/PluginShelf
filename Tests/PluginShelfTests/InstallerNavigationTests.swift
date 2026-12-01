@@ -88,7 +88,9 @@ func installerNavigationAndActionsInSameWindow() async throws {
     #expect(installers.visibleItems.map(\.name) == Array(firstNames.reversed()))
     #expect(installers.selectedItemID == file.lastPathComponent && installers.checkedItems.map(\.name) == [file.lastPathComponent])
     // Locate the visible button on the rendered host, then send the click only to this fixture window.
-    func press(suffix: String) throws {
+    func press(suffix: String, in target: NSWindow? = nil) throws {
+        let clickWindow = target ?? window
+        let host = try #require(clickWindow.contentView)
         host.layoutSubtreeIfNeeded()
         let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: bitmap)
@@ -100,18 +102,42 @@ func installerNavigationAndActionsInSameWindow() async throws {
         try VNImageRequestHandler(cgImage: image).perform([request])
         let labels = (request.results ?? []).compactMap { $0.topCandidates(1).first }
         let wanted = suffix.filter { !$0.isWhitespace }
-        let label = try #require(labels.first { $0.string.filter { !$0.isWhitespace }.hasSuffix(wanted) },
+        let label = try #require(labels.first { $0.string.filter { !$0.isWhitespace } == wanted } ??
+                                 labels.first { $0.string.filter { !$0.isWhitespace }.hasSuffix(wanted) },
                                  "按钮文字 \(suffix)，当前窗口文字 \(labels.map(\.string))")
         let box = try #require(try label.boundingBox(for: label.string.startIndex..<label.string.endIndex)).boundingBox
         let point = host.convert(CGPoint(x: host.bounds.width * box.midX,
             y: host.bounds.height * (host.isFlipped ? 1 - box.midY : box.midY)), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: clickWindow.windowNumber, context: nil,
                 eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
-            window.sendEvent(event)
+            clickWindow.sendEvent(event)
         }
     }
+    // Introduce a named installer and a neutral plug-in bundle after the initial page scan.
+    let named = downloads.appendingPathComponent("FabFilter Pro-Q 4.pkg")
+    try Data("opaque".utf8).write(to: named)
+    let bundle = downloads.appendingPathComponent("Keys.clap/Contents/MacOS")
+    try fm.createDirectory(at: bundle, withIntermediateDirectories: true)
+    try Data("fixture".utf8).write(to: bundle.appendingPathComponent("Keys"))
+    try press(suffix: "键识别插件安装包")
+    let end = ContinuousClock.now + .seconds(20)
+    while (window.attachedSheet == nil || installers.busy != nil) && ContinuousClock.now < end {
+        try await Task.sleep(for: .milliseconds(30))
+    }
+    let sheet = try #require(window.attachedSheet)
+    let report = try #require(installers.recognitionReport)
+    #expect(report.phase == .complete && report.groups[.confirmed]?.first?.item.name == "Keys.clap")
+    #expect(report.groups[.possible]?.first?.item.name == named.lastPathComponent)
+    try await Task.sleep(for: .milliseconds(300))
+    try press(suffix: "疑似 1", in: sheet)
+    try press(suffix: "完成", in: sheet)
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(window.attachedSheet == nil && installers.recognitionReport == nil)
+    let newItem = try #require(installers.snapshot?.downloads.first { $0.name == named.lastPathComponent })
+    installers.setChecked(false, for: newItem)
+    try await Task.sleep(for: .milliseconds(150))
     try press(suffix: "归档 1 项")
     try await Task.sleep(for: .milliseconds(400))
     #expect(!fm.fileExists(atPath: file.path))

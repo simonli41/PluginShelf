@@ -36,3 +36,14 @@
 | 兼容清单中重复的插件路径 | 含重复路径的基准仍能被读取，但进入对比时会崩溃。 | 重复路径只比较一条，选用修改时间较新的记录，相同时间保留后出现的一条。回归测试覆盖基准 JSON 读取与当前扫描列表中的重复路径。 |
 
 本机 macOS 15.5 的 49 项测试全部通过。0.5.0 的通用 ZIP 和 PKG 包含相同的 App 文件，签名通过双架构校验，Apple Silicon 和 Rosetta 的只读扫描与上游一致。同工具链的通用 ZIP 相对 0.5.0 上游增加 16,554 字节（0.43%），包含本轮与先前独立分支改进，无新增运行时依赖。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+## 2026-12-02
+
+同步 `codex/0.5.0-plugin-recognition` 的 `e129ad9`，以包含一键识别的 0.5.0 构建 16 为上游。此前独立分支的清单、收据与 GitHub Actions 改进已带入。 [上游提交](https://github.com/simonli41/PluginShelf/commit/e129ad98d05a4f1d13bfe5de12ea18e843fe42b3)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 识别完成后直接显示有结果的分类 | 只有「待判断」或「未发现」时，完成页默认落在空的「已确认」分类。 | 默认打开第一个有结果的分类，保留用户手动选择。使用采样包、无法读取的安装包和仅靠名称识别的安装包验证了分类优先级。 |
+| 恢复区操作结束后立即释放文件锁 | 上游 macOS 15 的并行测试报告恢复区仍被占用。临时样本复现了子进程存活期间无法继续恢复。 | 锁描述符在执行子进程程序时关闭，当前操作退出时显式解锁。旧实现会在子进程仍存活时触发占用错误，修复后同一测试可立即恢复。 [上游失败的检查](https://github.com/simonli41/PluginShelf/actions/runs/46681592165/job/142765230017) |
+
+本机 macOS 15.5 的 55 项测试全部通过，另外按 GitHub 的默认并行配置运行了测试。通用 ZIP 和 PKG 包含相同的 App 文件，均通过双架构签名校验。Apple Silicon 和 Rosetta 的只读扫描与上游一致。同工具链的通用 ZIP 相对构建 16 上游增加 16,875 字节（0.42%），包含本轮与先前独立分支改进，无新增运行时依赖。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)

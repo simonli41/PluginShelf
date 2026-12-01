@@ -149,7 +149,7 @@ struct InstallerFilesView: View {
                                   systemImage: audio.verdict == .confirmed ? "waveform" : "questionmark.circle")
                                 .shelfType(.supporting)
                                 .foregroundStyle(colors.rowInk(selected: item.id == model.selectedItemID, secondary: true))
-                                .help(audio.verdict.rawValue + " · " + audio.formats.joined(separator: "、"))
+                                .help(([audio.verdict.rawValue] + audio.evidence.prefix(1)).joined(separator: " · "))
                         }
                     }
                 }

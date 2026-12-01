@@ -14,18 +14,27 @@ public struct AudioPluginInspection: Equatable, Sendable {
     public internal(set) var hasEmbeddedDiskImage = false
 
     public static func initial(for item: InstallerItem) -> Self {
+        guard item.canInspectAudio else { return .unsupported }
         let message = item.isDiskImage ? "可只读检查映像中的插件和安装包。" : "等待读取安装内容。"
         return AudioEvidence().result(for: item.name, incomplete: message)
     }
 }
 
+extension AudioPluginInspection {
+    static let unsupported = Self(verdict: .unknown, formats: [], evidence: ["此文件没有可检查的安装清单。"])
+}
+
 public extension InstallerItem {
     var isDiskImage: Bool { kind == .diskImage || format == "ISO" }
+    internal var canInspectAudio: Bool { kind != .other || ["EXE", "MSI", "CAB"].contains(format) }
 }
 
 struct AudioEvidence {
     private var paths: [String: String] = [:]
-    private var hints: Set<String> = []
+    private var hintedFormats: Set<String> = []
+    private var nameEvidence: [String] = []
+    private var namesChecked: Set<String> = []
+    private var containsApplication = false
     var incomplete: String?
 
     private static let formats = ["vst": "VST2", "vst3": "VST3", "aaxplugin": "AAX", "clap": "CLAP", "dpm": "RTAS"]
@@ -62,15 +71,13 @@ struct AudioEvidence {
         if paths[format] == nil { paths[format] = path }
     }
 
-    mutating func hint(from name: String) {
-        let label = (name as NSString).deletingPathExtension.lowercased()
-        let words = Set(label.components(separatedBy: CharacterSet.alphanumerics.inverted))
-        let markers = ["vst": "VST2", "vst2": "VST2", "vst3": "VST3", "aax": "AAX", "aaxplugin": "AAX",
-                       "clap": "CLAP", "rtas": "RTAS", "auv3": "AUv3", "auv2": "AU", "au": "AU"]
-        for (marker, format) in markers where words.contains(marker) { hints.insert(format) }
-        if label.contains("audio unit") || label.contains("audiounit") { hints.insert("AU") }
-        if label.contains("音频插件") || ((words.contains("audio") || words.contains("fx")) &&
-            (words.contains("plugin") || label.contains("plug-in"))) { hints.insert("音频插件") }
+    mutating func hint(from name: String, source: String = "") {
+        guard namesChecked.count < 64, namesChecked.insert(name).inserted,
+              let match = PluginNameCatalog.clues(for: name).match else { return }
+        hintedFormats.formUnion(match.formats)
+        for reason in match.reasons where nameEvidence.count < 4 {
+            nameEvidence.append(source + reason)
+        }
     }
 
     // A bundle's manifest or executable is stronger evidence than a directory name in a manual or preset pack.
@@ -79,10 +86,15 @@ struct AudioEvidence {
         let lower = parts.map { $0.lowercased() }
         for (index, name) in lower.enumerated() {
             let ext = (name as NSString).pathExtension
-            guard Self.formats[ext] != nil || ext == "component" || ext == "appex" else { continue }
+            guard Self.formats[ext] != nil || ["app", "component", "appex"].contains(ext) else { continue }
             let tail = lower.dropFirst(index + 1)
             guard tail.elementsEqual(["contents", "info.plist"]) ||
                     (tail.count == 3 && tail.starts(with: ["contents", "macos"])) else { continue }
+            if ext == "app" {
+                containsApplication = true
+                hint(from: parts[index])
+                continue
+            }
             let bundle = parts.prefix(index + 1).joined(separator: "/")
             let evidence = source + bundle
             if let format = Self.formats[ext] {
@@ -121,15 +133,20 @@ struct AudioEvidence {
             return AudioPluginInspection(verdict: .confirmed, formats: formats,
                 evidence: formats.compactMap { paths[$0] } + (incomplete.map { [$0] } ?? []))
         }
-        if let reason = override ?? incomplete {
+        let reason = override ?? incomplete
+        if reason != nil || containsApplication {
             var all = self
-            all.hint(from: name)
-            let labels = all.hints.sorted()
-            if !labels.isEmpty {
-                return AudioPluginInspection(verdict: .possible, formats: labels,
-                    evidence: ["文件名含有插件标记（" + labels.joined(separator: "、") + "）。", reason])
+            // Evaluate the outer name even when a large bundle exhausted the nested-name budget.
+            let outer = PluginNameCatalog.clues(for: name)
+            if let match = outer.match {
+                all.hintedFormats.formUnion(match.formats)
+                all.nameEvidence = match.reasons + all.nameEvidence.filter { !match.reasons.contains($0) }
             }
-            return AudioPluginInspection(verdict: .unknown, formats: [], evidence: [reason])
+            if !outer.excluded && !all.nameEvidence.isEmpty {
+                return AudioPluginInspection(verdict: .possible, formats: all.hintedFormats.sorted(),
+                    evidence: Array(all.nameEvidence.prefix(4)) + [reason ?? "仅找到应用程序，尚未找到可确认的音频插件载荷。"])
+            }
+            if let reason { return AudioPluginInspection(verdict: .unknown, formats: [], evidence: [reason]) }
         }
         return AudioPluginInspection(verdict: .notFound, formats: [], evidence: ["已检查可读取的安装内容，未找到音频插件标记。"])
     }

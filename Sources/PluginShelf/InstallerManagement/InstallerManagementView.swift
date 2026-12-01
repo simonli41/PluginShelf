@@ -7,8 +7,17 @@ struct InstallerManagementView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: ShelfMetrics.gap) {
-            ShelfChoices(selection: $model.page, label: "安装包页面",
-                         choices: ShelfPage.allCases.map { ($0.rawValue, $0) })
+            HStack {
+                ShelfChoices(selection: $model.page, label: "安装包页面",
+                             choices: ShelfPage.allCases.map { ($0.rawValue, $0) })
+                Spacer(minLength: 8)
+                Button("一键识别插件安装包", systemImage: "waveform") {
+                    model.startPluginRecognition()
+                }
+                .buttonStyle(ShelfButtonStyle(.filled))
+                .disabled(model.busy != nil)
+                .help("检查下载与归档中的所有安装包，包含磁盘映像")
+            }
             if let message = model.loadError {
                 VStack(spacing: 0) {
                     ShelfEmptyState(title: "无法读取下载文件夹", symbol: "folder.badge.questionmark", description: message)
@@ -27,6 +36,10 @@ struct InstallerManagementView: View {
             }
         }
         .task { model.start() }
+        .sheet(item: $model.recognitionReport, onDismiss: model.stopPluginRecognition) { report in
+            PluginRecognitionSheet(report: report)
+                .environmentObject(model)
+        }
         .sheet(item: $model.presentedIssues) { notice in
             InstallerIssueSheet(notice: notice)
         }
