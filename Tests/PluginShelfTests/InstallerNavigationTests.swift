@@ -101,9 +101,12 @@ func installerNavigationAndActionsInSameWindow() async throws {
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: image).perform([request])
         let labels = (request.results ?? []).compactMap { $0.topCandidates(1).first }
-        let wanted = suffix.filter { !$0.isWhitespace }
-        let label = try #require(labels.first { $0.string.filter { !$0.isWhitespace } == wanted } ??
-                                 labels.first { $0.string.filter { !$0.isWhitespace }.hasSuffix(wanted) },
+        func normalized(_ label: String) -> String {
+            label.filter { !$0.isWhitespace && !".…⋯".contains($0) }
+        }
+        let wanted = normalized(suffix)
+        let label = try #require(labels.first { normalized($0.string) == wanted } ??
+                                 labels.first { normalized($0.string).hasSuffix(wanted) },
                                  "按钮文字 \(suffix)，当前窗口文字 \(labels.map(\.string))")
         let box = try #require(try label.boundingBox(for: label.string.startIndex..<label.string.endIndex)).boundingBox
         let point = host.convert(CGPoint(x: host.bounds.width * box.midX,
@@ -155,6 +158,39 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try press(suffix: "销本批")
     try await Task.sleep(for: .milliseconds(350))
     #expect(try Data(contentsOf: file) == Data("fixture".utf8))
+    let custom = root.appendingPathComponent("Studio Library", isDirectory: true)
+    try fm.createDirectory(at: custom, withIntermediateDirectories: false)
+    try Data("fixture".utf8).write(to: custom.appendingPathComponent("Custom.pkg"))
+    // AppKit owns the panel UI in a separate process. Run the real chooser and cancel it inside its modal loop.
+    var visited = false
+    let deadline = Date().addingTimeInterval(5)
+    let timer = Timer(timeInterval: 0.1, repeats: true) { timer in
+        MainActor.assumeIsolated {
+            if let panel = NSApp.modalWindow as? NSOpenPanel {
+                visited = true
+                #expect(panel.canChooseDirectories && !panel.canChooseFiles && !panel.allowsMultipleSelection)
+                timer.invalidate()
+                panel.cancel(nil)
+            } else if Date() > deadline {
+                timer.invalidate()
+                NSApp.abortModal()
+            }
+        }
+    }
+    RunLoop.main.add(timer, forMode: .modalPanel)
+    defer { timer.invalidate() }
+    try press(suffix: "选择文件夹")
+    try #require(visited && installers.isDefaultFolder && installers.page == .history)
+    installers.chooseFolder(custom)
+    let folderDeadline = ContinuousClock.now + .seconds(8)
+    while (installers.isDefaultFolder || installers.busy != nil) && ContinuousClock.now < folderDeadline {
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    try #require(installers.folderName == "Studio Library" && installers.visibleItems.map(\.name) == ["Custom.pkg"])
+    try await Task.sleep(for: .milliseconds(200))
+    try press(suffix: "恢复默认")
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(installers.isDefaultFolder && installers.snapshot?.downloads.contains { $0.name == file.lastPathComponent } == true)
     sidebar.selectRowIndexes(IndexSet(integer: libraryRow), byExtendingSelection: false)
     try await Task.sleep(for: .milliseconds(250))
     #expect(plugins.page == .library && host.window === window)

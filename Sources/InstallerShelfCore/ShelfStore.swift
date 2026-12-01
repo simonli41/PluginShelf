@@ -4,14 +4,20 @@ import Foundation
 public actor ShelfStore {
     public nonisolated let locations: ShelfLocations
     private let journal: Journal
+    private let accessesSelectedFolder: Bool
 
     public init(locations: ShelfLocations = .standard) {
         self.locations = locations
-        journal = Journal(directory: locations.stateDirectory)
+        accessesSelectedFolder = locations.expectedFolderID != nil && locations.downloads.startAccessingSecurityScopedResource()
+        journal = Journal(directory: locations.stateDirectory, hasStableVolume: locations.expectedFolderID?.hasPrefix("volume-") == true)
+    }
+
+    deinit {
+        if accessesSelectedFolder { locations.downloads.stopAccessingSecurityScopedResource() }
     }
 
     public func snapshot() throws -> ShelfSnapshot {
-        let root = try DiskDirectory(locations.downloads)
+        let root = try openRoot()
         let archive: DiskDirectory?
         var availability: ArchiveAvailability
         do {
@@ -25,7 +31,7 @@ public actor ShelfStore {
         var state = Journal.State()
         var warning: String?
         do {
-            state = try journal.load()
+            state = try journal.load(device: root.device)
             state.reconcile(downloads: root, archive: archive)
         } catch {
             warning = error.localizedDescription
@@ -43,8 +49,8 @@ public actor ShelfStore {
     }
 
     public func setRetained(_ retained: Bool, item: InstallerItem) throws {
-        let root = try DiskDirectory(locations.downloads)
-        try journal.edit { state in
+        let root = try openRoot()
+        try journal.edit(device: root.device) { state in
             guard let info = try root.info(item.name), info.identity == item.identity else { throw ShelfError.changed }
             state.reconcile(downloads: root, archive: try? openArchive(in: root))
             if retained { state.retained.insert(item.identity) }
@@ -55,8 +61,8 @@ public actor ShelfStore {
 
     public func archive(_ requested: [InstallerItem]) throws -> OperationReport {
         guard !requested.isEmpty else { return OperationReport() }
-        let root = try DiskDirectory(locations.downloads)
-        return try journal.edit { state in
+        let root = try openRoot()
+        return try journal.edit(device: root.device) { state in
             var report = OperationReport()
             let selectedNames = Set(requested.map(\.name))
             let fresh = try InstallerScanner.downloads(root, kept: state.retained, selectedNames: selectedNames)
@@ -108,8 +114,8 @@ public actor ShelfStore {
     }
 
     public func restore(batchID: UUID, entries requested: Set<UUID>? = nil) throws -> OperationReport {
-        let root = try DiskDirectory(locations.downloads)
-        return try journal.edit { state in
+        let root = try openRoot()
+        return try journal.edit(device: root.device) { state in
             var report = OperationReport()
             let archive = try openArchive(in: root)
             state.reconcile(downloads: root, archive: archive)
@@ -138,6 +144,14 @@ public actor ShelfStore {
             finish(state, report: &report)
             return report
         }
+    }
+
+    private func openRoot() throws -> DiskDirectory {
+        let root = try DiskDirectory(locations.downloads)
+        if let expected = locations.expectedFolderID, root.journalIdentifier(at: locations.downloads) != expected {
+            throw ShelfError.replacedFolder
+        }
+        return root
     }
 
     private func openArchive(in root: DiskDirectory) throws -> DiskDirectory? {
@@ -204,10 +218,27 @@ private struct Journal: Sendable {
     }
 
     let directory: URL
+    let hasStableVolume: Bool
     private var file: URL { directory.appendingPathComponent("State.json") }
 
-    func load() throws -> State {
-        do { return try JSONDecoder().decode(State.self, from: Data(contentsOf: file)) }
+    func load(device: Int32) throws -> State {
+        do {
+            var state = try JSONDecoder().decode(State.self, from: Data(contentsOf: file))
+            // openRoot verified the volume UUID and root identity. The transient device number may change on remount.
+            if hasStableVolume {
+                func onCurrentVolume(_ id: FileIdentity) -> FileIdentity {
+                    FileIdentity(device: device, inode: id.inode, birthSeconds: id.birthSeconds, birthNanoseconds: id.birthNanoseconds)
+                }
+                state.retained = Set(state.retained.map(onCurrentVolume))
+                for batch in state.batches.indices {
+                    for index in state.batches[batch].entries.indices {
+                        let id = state.batches[batch].entries[index].identity
+                        state.batches[batch].entries[index].identity = onCurrentVolume(id)
+                    }
+                }
+            }
+            return state
+        }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return State() }
         catch { throw ShelfError.journal(error) }
     }
@@ -217,7 +248,7 @@ private struct Journal: Sendable {
         catch { throw ShelfError.journal(error) }
     }
 
-    func edit<Result>(_ change: (inout State) throws -> Result) throws -> Result {
+    func edit<Result>(device: Int32, _ change: (inout State) throws -> Result) throws -> Result {
         let fd: Int32
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -228,7 +259,7 @@ private struct Journal: Sendable {
         } catch { throw ShelfError.journal(error) }
         defer { close(fd) }
         guard flock(fd, LOCK_EX) == 0 else { throw ShelfError.journal(diskError()) }
-        var state = try load()
+        var state = try load(device: device)
         return try change(&state)
     }
 }

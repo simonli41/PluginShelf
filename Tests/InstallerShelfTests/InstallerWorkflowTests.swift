@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import InstallerShelfCore
 import InstallerShelfWorkflow
@@ -67,6 +68,28 @@ private func waitForWork(_ model: ShelfModel) async throws {
         try await Task.sleep(for: .milliseconds(20))
     }
     #expect(model.busy == nil)
+}
+
+@MainActor @Test func bulkChecksPublishOnceAndKeepFilteredOutItems() async throws {
+    let fixture = try ShelfFixture()
+    for number in 1...64 { try fixture.file("Scoped Package \(number).pkg") }
+    try fixture.file("Other.pkg")
+    let model = ShelfModel(store: fixture.store)
+    try #require(await model.readSnapshot())
+    let other = try #require(model.visibleItems.first { $0.name == "Other.pkg" })
+    model.query = "Scoped Package"
+    let visible = model.visibleItems
+    try #require(visible.count == 64 && model.checkedItems.count == 64)
+
+    var updates = 0
+    let subscription = model.objectWillChange.sink { _ in updates += 1 }
+    defer { subscription.cancel() }
+    model.toggleAll(visible)
+    #expect(updates == 1 && model.checkedItems.isEmpty && model.isChecked(other))
+    model.toggleAll(visible)
+    #expect(updates == 2 && model.checkedItems.count == 64 && model.isChecked(other))
+    model.toggleAll([])
+    #expect(updates == 2)
 }
 
 @MainActor @Test func installerSortUsesBytesAndDatesAndKeepsCheckedIdentities() async throws {

@@ -192,11 +192,11 @@ struct InstallerFilesView: View {
                 Button("复制路径") { model.copyPath(item, on: page) }
                 if page == .inbox {
                     Divider()
-                    Button(item.isRetained ? "重新纳入" : "留在下载") { model.toggleRetained(item) }
+                    Button(item.isRetained ? "重新纳入" : model.retainAction) { model.toggleRetained(item) }
                         .disabled(model.busy != nil || model.snapshot?.journalWarning != nil)
                 } else if let origin = item.origin {
                     Divider()
-                    Button("恢复到下载") { model.restore(batchID: origin.batchID, entryID: origin.entryID) }
+                    Button(model.restoreAction) { model.restore(batchID: origin.batchID, entryID: origin.entryID) }
                         .disabled(model.busy != nil || model.snapshot?.journalWarning != nil)
                 }
             }
@@ -215,7 +215,7 @@ struct InstallerFilesView: View {
     @ViewBuilder
     private var emptyState: some View {
         if model.snapshot == nil {
-            ProgressView("正在扫描下载文件夹")
+            ProgressView("正在扫描「\(model.folderName)」")
         } else if !model.query.isEmpty || model.format != .all {
             VStack(spacing: 0) {
                 ShelfEmptyState(title: "没有匹配的安装包", symbol: "magnifyingglass").frame(maxHeight: 120)
@@ -284,7 +284,7 @@ struct InstallerFilesView: View {
                     }
                     .buttonStyle(ShelfButtonStyle(.filled))
                     .disabled(checked == 0 || !model.canArchive)
-                    .help("移动到「下载」里的「安装包归档」（⇧⌘A）")
+                    .help("移动到「\(model.folderName)」里的「安装包归档」（⇧⌘A）")
                 }
             }
         }
@@ -373,13 +373,13 @@ private struct InstallerFileInspector: View {
                 }
                 .buttonStyle(ShelfButtonStyle(.outlined, compact: true))
                 if page == .inbox {
-                    Button(item.isRetained ? "重新纳入" : "留在下载", systemImage: item.isRetained ? "pin.slash" : "pin") {
+                    Button(item.isRetained ? "重新纳入" : model.retainAction, systemImage: item.isRetained ? "pin.slash" : "pin") {
                         model.toggleRetained(item)
                     }
                     .buttonStyle(ShelfButtonStyle(.tonal, compact: true))
                     .disabled(model.busy != nil || model.snapshot?.journalWarning != nil)
                 } else if let origin = item.origin {
-                    Button("恢复到下载", systemImage: "arrow.uturn.backward") {
+                    Button(model.restoreAction, systemImage: "arrow.uturn.backward") {
                         model.restore(batchID: origin.batchID, entryID: origin.entryID)
                     }
                     .buttonStyle(ShelfButtonStyle(.tonal, compact: true))
@@ -432,7 +432,7 @@ private struct InstallerFileInspector: View {
     }
 
     private func path(_ item: InstallerItem) -> String {
-        let parent = page == .archive ? "下载 / " + ShelfLocations.archiveName : "下载"
+        let parent = page == .archive ? model.folderName + " / " + ShelfLocations.archiveName : model.folderName
         return parent + " / " + item.name
     }
 

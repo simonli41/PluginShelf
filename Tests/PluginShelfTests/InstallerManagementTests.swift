@@ -166,6 +166,15 @@ import Testing
                          in: previews.appendingPathComponent("plugin-recognition.png"),
                          width: 650, height: 465, installers: installers)
         installers.recognitionReport = nil
+        let custom = root.appendingPathComponent("音频制作/插件安装包", isDirectory: true)
+        try fm.createDirectory(at: custom, withIntermediateDirectories: true)
+        try fm.copyItem(at: downloads.appendingPathComponent(effects.name), to: custom.appendingPathComponent(effects.name))
+        installers.chooseFolder(custom)
+        try await settleInstallers(installers)
+        installers.selectedItemID = effects.id
+        try await capture("managed-folder", compact: true)
+        installers.restoreDefaultFolder()
+        try await settleInstallers(installers)
     }
     installers.focusSearch()
     #expect(installers.page == .inbox && installers.searchRequest != nil)

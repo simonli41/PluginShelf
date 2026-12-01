@@ -16,11 +16,26 @@ struct InstallerManagementView: View {
                 }
                 .buttonStyle(ShelfButtonStyle(.filled))
                 .disabled(model.busy != nil)
-                .help("检查下载与归档中的所有安装包，包含磁盘映像")
+                .help("检查管理目录与归档中的所有安装包，包含磁盘映像")
             }
+            HStack(spacing: 8) {
+                Label("管理目录", systemImage: "folder").shelfType(.label)
+                Text((model.locations.downloads.path as NSString).abbreviatingWithTildeInPath)
+                    .shelfType(.supporting).lineLimit(1).truncationMode(.middle)
+                    .help(model.locations.downloads.path).textSelection(.enabled)
+                Spacer(minLength: 4)
+                if !model.isDefaultFolder {
+                    Button("恢复默认") { model.restoreDefaultFolder() }
+                        .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
+                        .help("恢复使用系统下载文件夹")
+                }
+                Button("选择文件夹…") { chooseFolder() }
+                    .buttonStyle(ShelfButtonStyle(.outlined, compact: true))
+            }
+            .disabled(model.busy != nil)
             if let message = model.loadError {
                 VStack(spacing: 0) {
-                    ShelfEmptyState(title: "无法读取下载文件夹", symbol: "folder.badge.questionmark", description: message)
+                    ShelfEmptyState(title: "无法读取「\(model.folderName)」", symbol: "folder.badge.questionmark", description: message)
                         .frame(maxHeight: 155)
                     Button("重新扫描", systemImage: "arrow.clockwise") { model.refresh() }
                         .buttonStyle(ShelfButtonStyle(.filled))
@@ -44,6 +59,17 @@ struct InstallerManagementView: View {
             InstallerIssueSheet(notice: notice)
         }
     }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "选择安装包管理目录"
+        panel.prompt = "管理此文件夹"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        if model.loadError == nil { panel.directoryURL = model.locations.downloads }
+        if panel.runModal() == .OK, let url = panel.url { model.chooseFolder(url) }
+    }
 }
 
 struct InstallerFolderButtons: View {
@@ -51,8 +77,8 @@ struct InstallerFolderButtons: View {
 
     var body: some View {
         Group {
-            Button("打开下载", systemImage: "folder") { NSWorkspace.shared.open(model.locations.downloads) }
-                .help("在 Finder 中打开下载文件夹")
+            Button(model.isDefaultFolder ? "打开下载" : "打开管理目录", systemImage: "folder") { NSWorkspace.shared.open(model.locations.downloads) }
+                .help("在 Finder 中打开 " + model.locations.downloads.path)
             Button("打开归档", systemImage: "archivebox") { NSWorkspace.shared.open(model.locations.archive) }
                 .help(model.archiveExists ? "在 Finder 中打开安装包归档" : "首次归档时创建文件夹")
                 .disabled(!model.archiveExists)

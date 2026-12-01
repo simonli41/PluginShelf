@@ -47,3 +47,13 @@
 | 恢复区操作结束后立即释放文件锁 | 上游 macOS 15 的并行测试报告恢复区仍被占用。临时样本复现了子进程存活期间无法继续恢复。 | 锁描述符在执行子进程程序时关闭，当前操作退出时显式解锁。旧实现会在子进程仍存活时触发占用错误，修复后同一测试可立即恢复。 [上游失败的检查](https://github.com/simonli41/PluginShelf/actions/runs/46681592165/job/142765230017) |
 
 本机 macOS 15.5 的 55 项测试全部通过，另外按 GitHub 的默认并行配置运行了测试。通用 ZIP 和 PKG 包含相同的 App 文件，均通过双架构签名校验。Apple Silicon 和 Rosetta 的只读扫描与上游一致。同工具链的通用 ZIP 相对构建 16 上游增加 16,875 字节（0.42%），包含本轮与先前独立分支改进，无新增运行时依赖。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+### 00:28 定时迭代
+
+同步 `codex/0.5.0-plugin-recognition` 的 `dad79cc`，纳入 0.5.0 构建 17 的自选管理目录、独立归档记录和后台磁盘映像测试。上游已采用恢复区锁修复，本轮沿用上游代码并保留复现该问题的回归测试。 [上游提交](https://github.com/simonli41/PluginShelf/commit/dad79cc2eef5a492ab627e4f7191de828226e151)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 批量勾选时统一更新列表 | 「全选结果」和「取消全选」原先每处理一个文件都发一次界面更新通知。结果较多时会重复通知安装包表格和详情区。 | 一次提交整批勾选状态，沿用表格计算出的勾选值。以临时目录中的 64 个筛选结果运行测试，每次操作从 64 次通知降到 1 次，筛选之外的勾选状态保持正确。 |
+
+本机 macOS 15.5 的 59 项测试全部通过，包含原生窗口、自选目录与恢复区锁回归，默认并行配置也通过。ZIP 和 PKG 包含相同的 App 文件，双架构签名通过，Apple Silicon 与 Rosetta 只读自检输出均与上游一致。同工具链的通用 ZIP 相对构建 17 上游增加 20,718 字节（0.51%），包含本轮与此前独立分支改进，无新增运行时依赖。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
