@@ -176,7 +176,21 @@ private func render<Content: View>(_ content: Content, defaults: UserDefaults, i
     for name in ["Aurora Synth.dmg", "Harbor Strings.dmg", "Studio Sounds.iso"] {
         try Data(name.utf8).write(to: downloads.appendingPathComponent(name))
     }
-    for (name, kilobytes) in [("Copper Tools.pkg", 768), ("Echo Space.dmg", 1280), ("Orbit Keys.mpkg", 384)] {
+    let payload = root.appendingPathComponent("payload")
+    for format in ["VST3/Copper Delay.vst3", "Components/Copper Delay.component"] {
+        let file = payload.appendingPathComponent("Library/Audio/Plug-Ins/" + format + "/Contents/MacOS/Copper Delay")
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("fixture".utf8).write(to: file)
+    }
+    let pkg = Process()
+    pkg.executableURL = URL(fileURLWithPath: "/usr/bin/pkgbuild")
+    pkg.arguments = ["--root", payload.path, "--identifier", "test.pluginshelf.copper", "--version", "1",
+                     "--install-location", "/", downloads.appendingPathComponent("Copper Tools.pkg").path]
+    pkg.standardOutput = FileHandle.nullDevice
+    try pkg.run()
+    pkg.waitUntilExit()
+    try #require(pkg.terminationStatus == 0)
+    for (name, kilobytes) in [("Echo Space.dmg", 1280), ("Orbit Keys.mpkg", 384)] {
         try Data(repeating: 0, count: kilobytes * 1024).write(to: downloads.appendingPathComponent(name))
     }
     try fm.createDirectory(at: downloads.appendingPathComponent("Tape Console.app/Contents"), withIntermediateDirectories: true)
@@ -201,7 +215,12 @@ private func render<Content: View>(_ content: Content, defaults: UserDefaults, i
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let plugins = Model(defaults: defaults)
+    plugins.page = .receipts
     plugins.page = .installers
+    #expect(plugins.installerReturnPage == .receipts)
+    let copper = try #require(installers.visibleItems.first { $0.name == "Copper Tools.pkg" })
+    await installers.checkAudio(copper, on: .inbox)
+    #expect(installers.audioResult(copper, on: .inbox).formats == ["AU", "VST3"])
     if let previews {
         installers.selectedItemID = "Copper Tools.pkg"
         try await render(MainView().environmentObject(plugins), defaults: defaults,
@@ -232,6 +251,8 @@ private func render<Content: View>(_ content: Content, defaults: UserDefaults, i
     try await settleInstaller(installers)
     #expect(installers.snapshot?.archived.isEmpty == true)
     #expect(try await oldStore.snapshot().history.allSatisfy { $0.entries.allSatisfy(\.isRestored) })
+    plugins.page = plugins.installerReturnPage
+    #expect(plugins.page == .receipts)
 }
 
 @MainActor private func settleInstaller(_ model: ShelfModel) async throws {

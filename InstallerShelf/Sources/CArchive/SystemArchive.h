@@ -9,6 +9,7 @@
 struct archive;
 struct archive_entry;
 
+#define ARCHIVE_EOF 1
 #define ARCHIVE_OK 0
 #define ARCHIVE_WARN (-20)
 #define ARCHIVE_FATAL (-30)
@@ -29,6 +30,7 @@ int archive_read_open2(struct archive *, void *, ShelfArchiveLifecycle *,
 int archive_read_next_header(struct archive *, struct archive_entry **);
 int archive_read_free(struct archive *);
 
+int archive_entry_is_encrypted(struct archive_entry *);
 mode_t archive_entry_filetype(struct archive_entry *);
 int64_t archive_entry_size(struct archive_entry *);
 const char *archive_entry_hardlink(struct archive_entry *);

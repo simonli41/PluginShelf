@@ -31,6 +31,7 @@ done
 
 lipo -create "${bins[@]}" -output "$bundle/Contents/MacOS/InstallerShelf"
 cp Resources/Info.plist "$bundle/Contents/Info.plist"
+cp LICENSE "$bundle/Contents/Resources/LICENSE"
 swift scripts/icon.swift "$build_dir/InstallerShelf.iconset"
 iconutil -c icns "$build_dir/InstallerShelf.iconset" -o "$bundle/Contents/Resources/InstallerShelf.icns"
 codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime "$bundle"

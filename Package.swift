@@ -10,7 +10,7 @@ let package = Package(
         .target(name: "RackCore"),
         .executableTarget(name: "PluginShelf", dependencies: [
             "RackCore",
-            .product(name: "InstallerShelfCore", package: "InstallerShelf"),
+            .product(name: "InstallerShelfUI", package: "InstallerShelf"),
             .product(name: "InstallerShelfWorkflow", package: "InstallerShelf")
         ]),
         .testTarget(name: "RackCoreTests", dependencies: ["RackCore"]),

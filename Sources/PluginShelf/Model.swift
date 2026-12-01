@@ -22,7 +22,12 @@ struct Plan: Identifiable {
 @MainActor
 final class Model: ObservableObject {
     let layout: RackCore.Layout
-    @Published var page = Page.library
+    private(set) var installerReturnPage: Page = .library
+    @Published var page = Page.library {
+        didSet {
+            if page == .installers && oldValue != .installers { installerReturnPage = oldValue }
+        }
+    }
     @Published var inventory = Inventory()
     @Published var history: [Batch] = []
     @Published var historyWarnings: [String] = []

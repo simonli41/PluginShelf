@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS("15.0")],
     products: [
         .executable(name: "InstallerShelf", targets: ["InstallerShelf"]),
+        .library(name: "InstallerShelfUI", targets: ["InstallerShelfUI"]),
         .library(name: "InstallerShelfCore", targets: ["InstallerShelfCore"]),
         .library(name: "InstallerShelfWorkflow", targets: ["InstallerShelfWorkflow"])
     ],
@@ -13,7 +14,8 @@ let package = Package(
         .systemLibrary(name: "CArchive"),
         .target(name: "InstallerShelfCore", dependencies: ["CArchive"]),
         .target(name: "InstallerShelfWorkflow", dependencies: ["InstallerShelfCore"]),
-        .executableTarget(name: "InstallerShelf", dependencies: ["InstallerShelfCore", "InstallerShelfWorkflow"]),
-        .testTarget(name: "InstallerShelfTests", dependencies: ["InstallerShelfCore", "InstallerShelfWorkflow", "InstallerShelf"])
+        .target(name: "InstallerShelfUI", dependencies: ["InstallerShelfCore", "InstallerShelfWorkflow"], path: "Sources/InstallerShelf"),
+        .executableTarget(name: "InstallerShelf", dependencies: ["InstallerShelfUI"], path: "Sources/InstallerShelfApp"),
+        .testTarget(name: "InstallerShelfTests", dependencies: ["InstallerShelfCore", "InstallerShelfWorkflow", "InstallerShelfUI"])
     ]
 )

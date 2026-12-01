@@ -31,6 +31,7 @@ for arch in "${architectures[@]}"; do
 done
 lipo -create "${bins[@]}" -output "$bundle/Contents/MacOS/PluginShelf"
 cp Resources/Info.plist "$bundle/Contents/Info.plist"
+cp InstallerShelf/LICENSE "$bundle/Contents/Resources/InstallerShelf-LICENSE.txt"
 swift scripts/icon.swift "$build_dir/PluginShelf.iconset"
 iconutil -c icns "$build_dir/PluginShelf.iconset" -o "$bundle/Contents/Resources/PluginShelf.icns"
 codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime --entitlements Resources/Automation.entitlements "$bundle"
