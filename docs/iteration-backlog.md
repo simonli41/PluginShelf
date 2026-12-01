@@ -57,3 +57,5 @@
 | 批量勾选时统一更新列表 | 「全选结果」和「取消全选」原先每处理一个文件都发一次界面更新通知。结果较多时会重复通知安装包表格和详情区。 | 一次提交整批勾选状态，沿用表格计算出的勾选值。以临时目录中的 64 个筛选结果运行测试，每次操作从 64 次通知降到 1 次，筛选之外的勾选状态保持正确。 |
 
 本机 macOS 15.5 的 59 项测试全部通过，包含原生窗口、自选目录与恢复区锁回归，默认并行配置也通过。ZIP 和 PKG 包含相同的 App 文件，双架构签名通过，Apple Silicon 与 Rosetta 只读自检输出均与上游一致。同工具链的通用 ZIP 相对构建 17 上游增加 20,718 字节（0.51%），包含本轮与此前独立分支改进，无新增运行时依赖。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+本轮 GitHub 的两次通用打包都在运行器接单前取消。独立分支改用 GitHub 提供的 Intel macOS 15 运行器执行通用打包和 macOS 15 验证，macOS 27 继续在 Apple Silicon 上验证。核对 YAML 后重新触发了检查。 [原检查](https://github.com/simonli41/PluginShelf/actions/runs/46693109463) · [GitHub 托管运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
