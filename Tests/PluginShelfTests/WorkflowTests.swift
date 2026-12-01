@@ -162,8 +162,10 @@ private func render<Content: View>(_ content: Content, defaults: UserDefaults, i
     let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: width, height: height + 90)
     let size = CGSize(width: min(width, screen.width), height: min(height, screen.height - 90))
     let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
     window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    window.toolbarStyle = .unified
     window.title = "PluginShelf"
     window.contentView = host
     window.center()
@@ -172,8 +174,7 @@ private func render<Content: View>(_ content: Content, defaults: UserDefaults, i
     defer { window.orderOut(nil) }
     try await Task.sleep(nanoseconds: 650_000_000)
     host.layoutSubtreeIfNeeded()
-    // Capture this test process's own window. The WindowServer composites native glass,
-    // Metal canvases and the title bar after AppKit's offscreen drawing pass.
+    // WindowServer composites native materials and the title bar after the offscreen drawing pass.
     let ownWindows = try await SCShareableContent.currentProcess.windows
     let source = try #require(ownWindows.first { $0.windowID == CGWindowID(window.windowNumber) })
     let filter = SCContentFilter(desktopIndependentWindow: source)

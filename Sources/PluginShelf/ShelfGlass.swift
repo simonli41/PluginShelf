@@ -92,33 +92,58 @@ struct ShelfBackdrop: View {
     }
 }
 
-/// A static envelope of audio traces. Only navigation changes its phase.
-private struct AudioTraces: View, Animatable {
+/// One audio envelope defines the translucent ribbon, its filaments and its two polished edges.
+private struct AudioRibbon: Shape {
+    enum Layer { case surface, filaments, edges }
+    let layer: Layer
     var phase: Double
     var animatableData: Double {
         get { phase }
         set { phase = newValue }
     }
 
-    var body: some View {
-        Canvas { context, size in
-            let shading = GraphicsContext.Shading.linearGradient(
-                Gradient(colors: [.white.opacity(0), Color.cyan.opacity(0.62),
-                                  Color(red: 0.80, green: 0.81, blue: 1), .white.opacity(0.80)]),
-                startPoint: CGPoint(x: 0, y: size.height), endPoint: CGPoint(x: size.width, y: 0))
-            for line in 0..<26 {
-                let strand = Double(line) / 25
-                var path = Path()
-                for step in 0...96 {
-                    let x = Double(step) / 96
-                    let bend = sin(x * 7.4 + phase + strand * 1.9)
-                    let swell = sin(x * 4.2 - 1.2 + phase * 0.3) * 0.18
-                    let y = 0.52 + swell + bend * (0.12 + strand * 0.27) + (strand - 0.5) * 0.16
-                    let point = CGPoint(x: x * size.width, y: y * size.height)
-                    if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
-                }
-                context.stroke(path, with: shading, lineWidth: line.isMultiple(of: 6) ? 1.15 : 0.65)
+    func path(in rect: CGRect) -> Path {
+        func point(_ x: Double, _ strand: Double) -> CGPoint {
+            let swell = sin(x * 4.2 - 1.2 + phase * 0.3) * 0.12
+            let bend = sin(x * 8.0 + phase + strand * 2.25)
+            let y = 0.51 + swell + bend * (0.17 + strand * 0.24) + (strand - 0.5) * 0.22
+            return CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
+        }
+        var path = Path()
+        switch layer {
+        case .surface:
+            path.move(to: point(0, 0))
+            for step in 1...80 { path.addLine(to: point(Double(step) / 80, 0)) }
+            for step in (0...80).reversed() { path.addLine(to: point(Double(step) / 80, 1)) }
+            path.closeSubpath()
+        case .filaments, .edges:
+            let divisions = layer == .edges ? 1 : 20
+            for line in 0...divisions {
+                let strand = Double(line) / Double(divisions)
+                path.move(to: point(0, strand))
+                for step in 1...80 { path.addLine(to: point(Double(step) / 80, strand)) }
             }
+        }
+        return path
+    }
+}
+
+private struct AudioTraces: View {
+    let phase: Double
+    private let aqua = Color(red: 0.32, green: 0.92, blue: 1)
+    private let lilac = Color(red: 0.81, green: 0.69, blue: 1)
+
+    var body: some View {
+        ZStack {
+            AudioRibbon(layer: .surface, phase: phase)
+                .fill(LinearGradient(colors: [.clear, aqua.opacity(0.32), lilac.opacity(0.57), aqua.opacity(0.39)],
+                                     startPoint: .leading, endPoint: .trailing))
+            AudioRibbon(layer: .filaments, phase: phase)
+                .stroke(LinearGradient(colors: [.clear, aqua.opacity(0.77), lilac, .white.opacity(0.83)],
+                                       startPoint: .leading, endPoint: .trailing), lineWidth: 0.75)
+            AudioRibbon(layer: .edges, phase: phase)
+                .stroke(LinearGradient(colors: [.clear, aqua, .white, lilac],
+                                       startPoint: .leading, endPoint: .trailing), lineWidth: 1.35)
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)
@@ -128,7 +153,6 @@ private struct AudioTraces: View, Animatable {
 struct ShelfPageHeader: View {
     @Environment(\.shelfColors) private var colors
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var solid
     let page: Page
     let subtitle: String
     let compact: Bool
@@ -140,13 +164,11 @@ struct ShelfPageHeader: View {
                                     Color(red: 0.18, green: 0.20, blue: 0.48),
                                     Color(red: 0.21, green: 0.37, blue: 0.62)],
                            startPoint: .leading, endPoint: .trailing)
-            if !solid && !colors.contrast {
-                GeometryReader { proxy in
-                    AudioTraces(phase: page.wavePhase)
-                        .frame(width: proxy.size.width * 0.62, height: proxy.size.height * 1.16)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.52), value: page)
-                }
+            GeometryReader { proxy in
+                AudioTraces(phase: page.wavePhase)
+                    .frame(width: proxy.size.width * 0.62, height: proxy.size.height)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.52), value: page)
             }
             VStack(alignment: .leading, spacing: compact ? 2 : 5) {
                 Text(page.rawValue)
