@@ -45,7 +45,7 @@ struct PluginShelfApp: App {
             CommandMenu("插件") {
                 if model.page == .installers {
                     Button("搜索安装包") { installers.focusSearch() }.keyboardShortcut("f")
-                    Button("刷新下载文件夹") { installers.refresh() }.keyboardShortcut("r").disabled(installers.busy != nil)
+                    Button("刷新管理目录") { installers.refresh() }.keyboardShortcut("r").disabled(installers.busy != nil)
                     Button("归档已勾选项目") { installers.archiveChecked() }
                         .keyboardShortcut("a", modifiers: [.command, .shift])
                         .disabled(!installers.canArchive || installers.checkedItems.isEmpty)
@@ -117,7 +117,7 @@ struct MainView: View {
                 Button("刷新", systemImage: "arrow.clockwise") {
                     if m.page == .installers { installers.refresh() } else { m.refresh() }
                 }
-                .help(m.page == .installers ? "刷新下载文件夹（⌘R）" : "刷新插件库（⌘R）")
+                .help(m.page == .installers ? "刷新管理目录（⌘R）" : "刷新插件库（⌘R）")
                 .disabled(m.page == .installers ? installers.busy != nil : m.busy != nil)
             }
             ToolbarItem(placement: .primaryAction) {
@@ -219,9 +219,9 @@ struct MainView: View {
         case .snapshots: return "查看安装前后新增、移除和变更的插件"
         case .installers:
             switch installers.page {
-            case .inbox: return "将勾选的安装包移到「下载」里的「安装包归档」。"
-            case .archive: return "下载 / 安装包归档"
-            case .history: return "按批次查看归档记录，或恢复到下载文件夹。"
+            case .inbox: return "将勾选的安装包移到「\(installers.folderName)」里的「安装包归档」。"
+            case .archive: return "\(installers.folderName) / 安装包归档"
+            case .history: return "按批次查看归档记录，或恢复到「\(installers.folderName)」。"
             }
         }
     }

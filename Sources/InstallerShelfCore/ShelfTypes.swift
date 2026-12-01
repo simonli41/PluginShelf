@@ -24,6 +24,7 @@ public struct ShelfLocations: Sendable {
 
     public let downloads: URL
     public let stateDirectory: URL
+    var expectedFolderID: String?
     public var archive: URL { downloads.appendingPathComponent(Self.archiveName, isDirectory: true) }
 
     public init(downloads: URL, stateDirectory: URL) {
@@ -87,7 +88,7 @@ public struct ArchiveEntry: Identifiable, Codable, Sendable {
     public let id: UUID
     public let originalName: String
     public let archivedName: String
-    let identity: FileIdentity
+    var identity: FileIdentity
     var status: Status
 
     public var isRestored: Bool { status == .restored }
@@ -133,6 +134,7 @@ public struct OperationReport: Sendable {
 
 enum ShelfError: LocalizedError {
     case unsafeDirectory
+    case replacedFolder
     case invalidName
     case differentVolume
     case changed
@@ -141,9 +143,10 @@ enum ShelfError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unsafeDirectory: return "「下载」里的「安装包归档」需要是普通文件夹。请在 Finder 中检查该位置。"
+        case .unsafeDirectory: return "「安装包归档」需要是普通文件夹。请在 Finder 中检查该位置。"
+        case .replacedFolder: return "此路径现在指向另一个文件夹。请重新选择要管理的目录。"
         case .invalidName: return "项目名称无法使用，请刷新后重试。"
-        case .differentVolume: return "归档位置与下载文件夹位于不同的宗卷。"
+        case .differentVolume: return "归档位置与管理目录位于不同的宗卷。"
         case .changed: return "项目已变化或移走，请刷新后重试。"
         case .occupied: return "目标位置已有同名项目。"
         case .journal(let error): return "无法读取或保存整理记录。\(error.localizedDescription)"

@@ -30,7 +30,8 @@ func diskError(_ code: Int32 = errno) -> POSIXError {
 
 final class DiskDirectory {
     private let descriptor: Int32
-    let device: Int32
+    let identity: FileIdentity
+    var device: Int32 { identity.device }
 
     convenience init(_ url: URL) throws {
         try self.init(url.withUnsafeFileSystemRepresentation { path in
@@ -48,7 +49,7 @@ final class DiskDirectory {
             throw error
         }
         descriptor = fd
-        device = info.st_dev
+        identity = DiskInfo(info).identity
     }
 
     deinit { close(descriptor) }

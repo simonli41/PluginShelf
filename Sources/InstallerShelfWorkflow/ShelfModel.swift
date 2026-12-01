@@ -144,10 +144,77 @@ public final class ShelfModel: ObservableObject {
     @Published public var recognitionReport: PluginRecognitionReport?
     private var recognitionTask: Task<Void, Never>?
     private let audioInspector = AudioPluginInspector()
-    private let store: ShelfStore
+    @Published private var store: ShelfStore
+    private let defaultLocations: ShelfLocations
+    private let defaults: UserDefaults?
+    private static let folderKey = "installerManagedFolder.v1"
     public var locations: ShelfLocations { store.locations }
+    public var isDefaultFolder: Bool { locations.stateDirectory == defaultLocations.stateDirectory }
+    public var folderName: String { isDefaultFolder ? "下载" : locations.downloads.lastPathComponent }
+    public var retainAction: String { isDefaultFolder ? "留在下载" : "留在原处" }
+    public var restoreAction: String { isDefaultFolder ? "恢复到下载" : "恢复到原目录" }
 
-    public init(store: ShelfStore = ShelfStore()) { self.store = store }
+    public convenience init() { self.init(store: ShelfStore(), defaults: .standard) }
+
+    public init(store: ShelfStore, defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        defaultLocations = store.locations
+        if let data = defaults?.data(forKey: Self.folderKey),
+           let folder = try? PropertyListDecoder().decode(ManagedInstallerFolder.self, from: data),
+           let locations = folder.locations(relativeTo: store.locations) {
+            self.store = ShelfStore(locations: locations)
+        } else {
+            self.store = store
+        }
+    }
+
+    public func chooseFolder(_ url: URL) {
+        guard busy == nil else { return }
+        if url.standardizedFileURL.resolvingSymlinksInPath().path == defaultLocations.downloads.standardizedFileURL.resolvingSymlinksInPath().path {
+            restoreDefaultFolder()
+            return
+        }
+        busy = "正在读取所选文件夹"
+        Task {
+            defer { busy = nil }
+            do {
+                let folder = try await Task.detached { try ManagedInstallerFolder(url) }.value
+                guard let locations = folder.locations(relativeTo: defaultLocations) else { throw CocoaError(.fileReadCorruptFile) }
+                let next = ShelfStore(locations: locations)
+                let snapshot = try await next.snapshot()
+                let data = try PropertyListEncoder().encode(folder)
+                defaults?.set(data, forKey: Self.folderKey)
+                switchStore(to: next)
+                apply(snapshot)
+            } catch {
+                showIssues("无法使用所选文件夹", message: url.path + "\n" + error.localizedDescription)
+            }
+        }
+    }
+
+    public func restoreDefaultFolder() {
+        guard busy == nil else { return }
+        defaults?.removeObject(forKey: Self.folderKey)
+        switchStore(to: ShelfStore(locations: defaultLocations))
+        refresh()
+    }
+
+    private func switchStore(to next: ShelfStore) {
+        invalidateAudioResults()
+        checks.removeAll()
+        snapshot = nil
+        selectedItemID = nil
+        selectedBatchID = nil
+        notice = nil
+        loadError = nil
+        presentedIssues = nil
+        recognitionReport = nil
+        page = .inbox
+        scope = .ready
+        query = ""
+        format = .all
+        store = next
+    }
 
     public var visibleItems: [InstallerItem] { visibleRows.map(\.item) }
 
@@ -215,7 +282,7 @@ public final class ShelfModel: ObservableObject {
 
     public func refresh() {
         guard busy == nil else { return }
-        busy = "正在扫描下载文件夹"
+        busy = "正在扫描「\(folderName)」"
         Task {
             await readSnapshot()
             busy = nil
@@ -241,9 +308,10 @@ public final class ShelfModel: ObservableObject {
     }
 
     public func toggleRetained(_ item: InstallerItem) {
+        let retainedTitle = isDefaultFolder ? "已设为留在下载" : "已设为留在原处"
         perform("正在更新保留项目") {
             try await $0.setRetained(!item.isRetained, item: item)
-            return ShelfNotice(title: item.isRetained ? "已重新纳入待整理" : "已设为留在下载")
+            return ShelfNotice(title: item.isRetained ? "已重新纳入待整理" : retainedTitle)
         }
     }
 
@@ -324,7 +392,7 @@ public final class ShelfModel: ObservableObject {
             } catch is CancellationError {
                 report.phase = .stopped
             } catch {
-                let message = Self.scanMessage(error)
+                let message = scanMessage(error)
                 report.phase = .failed(message)
                 loadError = message
                 snapshot = nil
@@ -354,13 +422,17 @@ public final class ShelfModel: ObservableObject {
         if let recognitionTask {
             await recognitionTask.value
         }
-        defer { invalidateAudioResults() }
+        let source = store
+        defer { if source === store { invalidateAudioResults() } }
         do {
-            apply(try await store.snapshot())
+            let updated = try await source.snapshot()
+            guard source === store else { return false }
+            apply(updated)
             return true
         } catch {
+            guard source === store else { return false }
             snapshot = nil
-            loadError = Self.scanMessage(error)
+            loadError = scanMessage(error)
             return false
         }
     }
@@ -393,11 +465,11 @@ public final class ShelfModel: ObservableObject {
         }
     }
 
-    private static func scanMessage(_ error: Error) -> String {
+    private func scanMessage(_ error: Error) -> String {
         guard let diskError = error as? POSIXError else { return error.localizedDescription }
         switch diskError.code {
-        case .EPERM, .EACCES: return "请在「系统设置 → 隐私与安全性 → 文件与文件夹」允许本应用访问「下载」，再刷新。"
-        case .ENOENT: return "找不到当前用户的「下载」文件夹。"
+        case .EPERM, .EACCES: return "请在「系统设置 → 隐私与安全性 → 文件与文件夹」允许访问「\(folderName)」，或重新选择管理目录。"
+        case .ENOENT, .ENOTDIR: return "找不到管理目录「\(locations.downloads.path)」。请确认文件夹或外置磁盘可用，或重新选择目录。"
         default: return error.localizedDescription
         }
     }

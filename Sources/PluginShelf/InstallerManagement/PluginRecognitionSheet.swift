@@ -21,7 +21,7 @@ struct PluginRecognitionSheet: View {
     }
 
     var body: some View {
-        ShelfSheet(title: "插件安装包识别", subtitle: "检查「下载」和「安装包归档」。磁盘映像会以只读方式打开。") {
+        ShelfSheet(title: "插件安装包识别", subtitle: "检查「\(model.folderName)」和「安装包归档」。磁盘映像会以只读方式打开。") {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text(status).shelfType(.control).lineLimit(1).truncationMode(.middle).help(status)
@@ -52,7 +52,7 @@ struct PluginRecognitionSheet: View {
                     HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(entry.item.name).shelfType(.control).lineLimit(1).truncationMode(.middle).help(entry.url.path)
-                            let location = entry.page == .archive ? "已归档" : "下载"
+                            let location = entry.page == .archive ? "已归档" : model.folderName
                             Text(([location] + entry.inspection.formats).joined(separator: " · "))
                                 .shelfType(.label).foregroundStyle(colors.primary)
                             ForEach(entry.inspection.evidence, id: \.self) { reason in
@@ -103,7 +103,7 @@ struct PluginRecognitionSheet: View {
     }
 
     private var emptyTitle: String {
-        if case .failed = report.phase { return "无法读取下载文件夹" }
+        if case .failed = report.phase { return "无法读取「\(model.folderName)」" }
         if report.isRunning { return "正在查找此类安装包…" }
         if report.phase == .stopped && report.completed == 0 { return "已停止识别" }
         if report.total == 0 { return "没有可检查的安装包" }

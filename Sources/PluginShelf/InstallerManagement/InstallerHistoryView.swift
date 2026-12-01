@@ -39,7 +39,7 @@ struct InstallerHistoryView: View {
                         if let selected { model.restore(batchID: selected.id) }
                     }
                     .buttonStyle(ShelfButtonStyle(.filled))
-                    .help("将本批仍在归档中的项目恢复到下载文件夹")
+                    .help("将本批仍在归档中的项目恢复到「\(model.folderName)」")
                     .disabled(restorable == 0 || model.busy != nil || model.snapshot?.journalWarning != nil)
                 }
                 .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 6)
