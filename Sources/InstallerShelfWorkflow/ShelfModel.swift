@@ -42,6 +42,7 @@ public enum ShelfScope: String, CaseIterable, Identifiable {
 
 public enum ShelfFormat: String, Hashable {
     case all = "全部格式"
+    case audioPlugins = "音频插件"
     case disk = "DMG"
     case package = "PKG"
     case compressed = "压缩包"
@@ -52,14 +53,14 @@ public enum ShelfFormat: String, Hashable {
     case folder = "文件夹"
     case other = "其他"
 
-    public static let categories: [Self] = [.all, .disk, .package, .compressed, .folder, .other]
+    public static let categories: [Self] = [.all, .audioPlugins, .disk, .package, .compressed, .folder, .other]
     public static let compressionFormats: [Self] = [.zip, .rar, .sevenZip, .xip]
 
     public var category: Self { Self.compressionFormats.contains(self) ? .compressed : self }
 
     func matches(_ item: InstallerItem) -> Bool {
         switch self {
-        case .all: return true
+        case .all, .audioPlugins: return true
         case .disk: return item.kind == .diskImage
         case .package: return item.kind == .package
         case .compressed: return Self.compressionFormats.contains { $0.matches(item) }
@@ -110,7 +111,7 @@ public final class ShelfModel: ObservableObject {
         didSet {
             guard page != oldValue else { return }
             query = ""
-            format = .all
+            if format != .audioPlugins || page == .history || oldValue == .history { format = .all }
             selectedItemID = nil
             if order == .checked && page != .inbox { order = .name }
         }
@@ -139,6 +140,9 @@ public final class ShelfModel: ObservableObject {
     @Published private var checks: [String: Check] = [:]
 
     @Published public private(set) var audioGeneration = 0
+    @Published private var pluginSelection: [String: InstallerItem] = [:]
+    @Published public private(set) var activeRecognition: PluginRecognitionReport?
+    private var deeplyInspected: Set<URL> = []
     @Published private var audioResults: [URL: AudioPluginInspection] = [:]
     @Published private var audioWork: [URL: Task<AudioPluginInspection, Never>] = [:]
     @Published public var recognitionReport: PluginRecognitionReport?
@@ -202,6 +206,7 @@ public final class ShelfModel: ObservableObject {
     private func switchStore(to next: ShelfStore) {
         invalidateAudioResults()
         checks.removeAll()
+        pluginSelection.removeAll()
         snapshot = nil
         selectedItemID = nil
         selectedBatchID = nil
@@ -219,10 +224,13 @@ public final class ShelfModel: ObservableObject {
     public var visibleItems: [InstallerItem] { visibleRows.map(\.item) }
 
     public var visibleRows: [InstallerFileRow] {
-        let items = page == .archive ? snapshot?.archived : snapshot?.downloads.filter(scope.matches)
+        let items = page == .archive ? snapshot?.archived : snapshot?.downloads
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return (items ?? []).filter { item in
-            format.matches(item) && (search.isEmpty || item.name.localizedStandardContains(search)
+            let included = format == .audioPlugins
+                ? audioResults[itemURL(item, on: page)]?.verdict == .confirmed
+                : (page == .archive || scope.matches(item)) && format.matches(item)
+            return included && (search.isEmpty || item.name.localizedStandardContains(search)
                                       || item.origin?.originalName.localizedStandardContains(search) == true)
         }.map { InstallerFileRow(item: $0, isChecked: page == .inbox && isChecked($0)) }
         .sorted { lhs, rhs in
@@ -256,18 +264,78 @@ public final class ShelfModel: ObservableObject {
     }
 
     public func isChecked(_ item: InstallerItem) -> Bool {
+        if format == .audioPlugins { return isPluginSelected(item) }
         guard !item.isRetained else { return false }
         if let check = checks[item.id], check.identity == item.identity { return check.value }
         return !item.needsReview
     }
 
     public func setChecked(_ checked: Bool, for item: InstallerItem) {
-        checks[item.id] = Check(identity: item.identity, value: checked)
+        if format == .audioPlugins {
+            setPluginSelected(checked, for: item)
+        } else {
+            checks[item.id] = Check(identity: item.identity, value: checked)
+        }
     }
 
     public func toggleAll(_ items: [InstallerItem]) {
-        let checked = !items.allSatisfy(isChecked)
-        for item in items { setChecked(checked, for: item) }
+        let eligible = items.filter { !$0.isRetained }
+        if format == .audioPlugins {
+            togglePluginSelection(eligible)
+            return
+        }
+        let checked = !eligible.allSatisfy(isChecked)
+        for item in eligible { setChecked(checked, for: item) }
+    }
+
+    public func chooseCategory(_ category: ShelfFormat) {
+        format = category
+        scanAudioFilterIfNeeded()
+    }
+
+    private func scanAudioFilterIfNeeded() {
+        guard format == .audioPlugins, busy == nil, let snapshot,
+              deeplyInspected.count < snapshot.downloads.count + snapshot.archived.count else { return }
+        startPluginRecognition(presentReport: false)
+    }
+
+    public func isPluginSelected(_ item: InstallerItem) -> Bool {
+        guard !item.isRetained, let selected = pluginSelection[item.id] else { return false }
+        return Self.sameRevision(selected, item)
+    }
+
+    public func setPluginSelected(_ selected: Bool, for item: InstallerItem) {
+        guard !item.isRetained else { return }
+        pluginSelection[item.id] = selected ? item : nil
+    }
+
+    public func togglePluginSelection(_ items: [InstallerItem]) {
+        let eligible = items.filter { !$0.isRetained }
+        let select = !eligible.allSatisfy(isPluginSelected)
+        var updated = pluginSelection
+        for item in eligible { updated[item.id] = select ? item : nil }
+        pluginSelection = updated
+    }
+
+    public func selectedPlugins(in report: PluginRecognitionReport) -> [InstallerItem] {
+        [AudioPluginVerdict.confirmed, .possible].flatMap { verdict in
+            (report.groups[verdict] ?? []).filter { $0.canSelect && isPluginSelected($0.item) }.map(\.item)
+        }
+    }
+
+    public func archivePlugins(in report: PluginRecognitionReport) {
+        guard recognitionReport === report, !report.isRunning, canArchive else { return }
+        let items = selectedPlugins(in: report)
+        guard !items.isEmpty else { return }
+        recognitionReport = nil
+        page = .inbox
+        query = ""
+        format = .audioPlugins
+        archive(items)
+    }
+
+    private static func sameRevision(_ lhs: InstallerItem, _ rhs: InstallerItem) -> Bool {
+        lhs.identity == rhs.identity && lhs.bytes == rhs.bytes && lhs.modified == rhs.modified
     }
 
     public func focusSearch() {
@@ -286,11 +354,15 @@ public final class ShelfModel: ObservableObject {
         Task {
             await readSnapshot()
             busy = nil
+            scanAudioFilterIfNeeded()
         }
     }
 
     public func archiveChecked() {
-        let items = checkedItems
+        archive(checkedItems)
+    }
+
+    private func archive(_ items: [InstallerItem]) {
         guard canArchive, !items.isEmpty else { return }
         perform("正在归档") {
             let report = try await $0.archive(items)
@@ -349,19 +421,24 @@ public final class ShelfModel: ObservableObject {
         let result = await task.value
         guard generation == audioGeneration else { return }
         audioResults[url] = result
+        if includingDiskImage { deeplyInspected.insert(url) }
         audioWork[url] = nil
     }
 
-    public func startPluginRecognition() {
+    public func startPluginRecognition(presentReport: Bool = true) {
+        if let activeRecognition {
+            if presentReport { recognitionReport = activeRecognition }
+            return
+        }
         guard busy == nil else { return }
         let report = PluginRecognitionReport()
-        recognitionReport = report
+        activeRecognition = report
+        if presentReport { recognitionReport = report }
         busy = "正在识别插件安装包"
-        invalidateAudioResults()
+        cancelRowInspections()
         recognitionTask = Task {
-            var completedResults: [URL: AudioPluginInspection] = [:]
             defer {
-                audioResults = completedResults
+                activeRecognition = nil
                 recognitionTask = nil
                 busy = nil
                 audioGeneration += 1
@@ -370,7 +447,7 @@ public final class ShelfModel: ObservableObject {
                 try Task.checkCancellation()
                 let updated = try await store.snapshot()
                 try Task.checkCancellation()
-                apply(updated)
+                apply(updated, preservingAudio: !presentReport)
                 if case let .unavailable(reason) = updated.availability {
                     report.archiveWarning = "无法检查归档文件夹。" + reason
                 }
@@ -382,9 +459,16 @@ public final class ShelfModel: ObservableObject {
                         try Task.checkCancellation()
                         let url = itemURL(item, on: page)
                         report.currentName = item.name
-                        let inspection = await audioInspector.inspect(item, at: url, includingDiskImage: true)
-                        try Task.checkCancellation()
-                        completedResults[url] = inspection
+                        let inspection: AudioPluginInspection
+                        if deeplyInspected.contains(url), let cached = audioResults[url] {
+                            try Task.checkCancellation()
+                            inspection = cached
+                        } else {
+                            inspection = await audioInspector.inspect(item, at: url, includingDiskImage: true)
+                            try Task.checkCancellation()
+                            deeplyInspected.insert(url)
+                            audioResults[url] = inspection
+                        }
                         report.append(.init(url: url, item: item, page: page, inspection: inspection))
                     }
                 }
@@ -396,13 +480,14 @@ public final class ShelfModel: ObservableObject {
                 report.phase = .failed(message)
                 loadError = message
                 snapshot = nil
+                invalidateAudioResults()
             }
         }
     }
 
     public func stopPluginRecognition() {
         guard let recognitionTask else { return }
-        recognitionReport?.phase = .stopping
+        activeRecognition?.phase = .stopping
         recognitionTask.cancel()
     }
 
@@ -418,26 +503,44 @@ public final class ShelfModel: ObservableObject {
     public func dismissNotice() { notice = nil }
 
     @discardableResult
-    public func readSnapshot() async -> Bool {
+    public func readSnapshot(preservingAudio: Bool = false) async -> Bool {
         if let recognitionTask {
             await recognitionTask.value
         }
         let source = store
-        defer { if source === store { invalidateAudioResults() } }
         do {
             let updated = try await source.snapshot()
             guard source === store else { return false }
-            apply(updated)
+            apply(updated, preservingAudio: preservingAudio)
             return true
         } catch {
             guard source === store else { return false }
+            invalidateAudioResults()
             snapshot = nil
             loadError = scanMessage(error)
             return false
         }
     }
 
-    private func apply(_ updated: ShelfSnapshot) {
+    private func apply(_ updated: ShelfSnapshot, preservingAudio: Bool = false) {
+        cancelRowInspections()
+        var reusable: Set<URL> = []
+        if preservingAudio, let before = snapshot {
+            for (page, old, current) in [(ShelfPage.inbox, before.downloads, updated.downloads), (.archive, before.archived, updated.archived)] {
+                let revisions = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
+                for item in current {
+                    if let prior = revisions[item.id], Self.sameRevision(prior, item) {
+                        reusable.insert(itemURL(item, on: page))
+                    }
+                }
+            }
+        }
+        audioResults = audioResults.filter { reusable.contains($0.key) }
+        deeplyInspected.formIntersection(reusable)
+        let current = Dictionary(uniqueKeysWithValues: updated.downloads.map { ($0.id, $0) })
+        pluginSelection = pluginSelection.filter { key, selected in
+            current[key].map { !$0.isRetained && Self.sameRevision(selected, $0) } == true
+        }
         let identities = Dictionary(uniqueKeysWithValues: updated.downloads.map { ($0.id, $0.identity) })
         checks = checks.filter { identities[$0.key] == $0.value.identity }
         snapshot = updated
@@ -445,9 +548,14 @@ public final class ShelfModel: ObservableObject {
     }
 
     private func invalidateAudioResults() {
+        cancelRowInspections()
+        deeplyInspected.removeAll()
+        audioResults.removeAll()
+    }
+
+    private func cancelRowInspections() {
         for task in audioWork.values { task.cancel() }
         audioWork.removeAll()
-        audioResults.removeAll()
         audioGeneration += 1
     }
 
@@ -460,8 +568,9 @@ public final class ShelfModel: ObservableObject {
             } catch {
                 notice = ShelfNotice(title: "操作未完成", issues: [OperationIssue(item: "", message: error.localizedDescription)])
             }
-            await readSnapshot()
+            await readSnapshot(preservingAudio: true)
             busy = nil
+            scanAudioFilterIfNeeded()
         }
     }
 
