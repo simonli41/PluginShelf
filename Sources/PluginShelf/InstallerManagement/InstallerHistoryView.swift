@@ -22,11 +22,8 @@ struct InstallerHistoryView: View {
                         .frame(width: inspectorWidth)
                 }
                 .frame(maxHeight: .infinity)
-                if let warning = model.snapshot?.journalWarning {
-                    Button("整理记录无法读取", systemImage: "exclamationmark.triangle") {
-                        model.showIssues("整理记录无法读取", message: warning)
-                    }
-                    .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
+                if let warning = InstallerStorageWarning(model.snapshot) {
+                    warning
                 }
                 InstallerFeedback()
                 HStack(spacing: 8) {

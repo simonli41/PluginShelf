@@ -1,5 +1,30 @@
+import InstallerShelfCore
 import InstallerShelfWorkflow
 import SwiftUI
+
+struct InstallerStorageWarning: View {
+    @EnvironmentObject private var model: ShelfModel
+    private let title: String
+    private let message: String
+
+    init?(_ snapshot: ShelfSnapshot?) {
+        guard let snapshot else { return nil }
+        if let warning = snapshot.journalWarning {
+            title = "整理记录无法读取"
+            message = warning
+        } else if case let .unavailable(reason) = snapshot.availability {
+            title = "归档文件夹不可用"
+            message = reason
+        } else {
+            return nil
+        }
+    }
+
+    var body: some View {
+        Button(title, systemImage: "exclamationmark.triangle") { model.showIssues(title, message: message) }
+            .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
+    }
+}
 
 struct InstallerFeedback: View {
     @EnvironmentObject private var model: ShelfModel

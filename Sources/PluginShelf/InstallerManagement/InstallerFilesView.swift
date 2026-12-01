@@ -260,16 +260,8 @@ struct InstallerFilesView: View {
 
     @ViewBuilder
     private var status: some View {
-        if let warning = model.snapshot?.journalWarning {
-            Button("整理记录无法读取", systemImage: "exclamationmark.triangle") {
-                model.showIssues("整理记录无法读取", message: warning)
-            }
-            .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
-        } else if case .unavailable(let message)? = model.snapshot?.availability {
-            Button("归档文件夹不可用", systemImage: "exclamationmark.triangle") {
-                model.showIssues("归档文件夹不可用", message: message)
-            }
-            .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
+        if let warning = InstallerStorageWarning(model.snapshot) {
+            warning
         } else if model.format == .audioPlugins, let report = model.activeRecognition {
             HStack {
                 ProgressView().controlSize(.small)
