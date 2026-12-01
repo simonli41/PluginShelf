@@ -158,12 +158,27 @@ public struct CatalogQuery {
     private let terms: [Term]
 
     public init(_ text: String) {
-        var tokens: [String] = [], token = "", quoted = false
+        var tokens: [String] = []
+        var token = ""
+        var closingQuote: Character?
         for character in text {
-            if character == "\"" { quoted.toggle() }
-            else if character.isWhitespace && !quoted {
-                if !token.isEmpty { tokens.append(token); token = "" }
-            } else { token.append(character) }
+            if let expected = closingQuote {
+                if character == expected { closingQuote = nil }
+                else { token.append(character) }
+                continue
+            }
+            switch character {
+            case "\"": closingQuote = "\""
+            case "“": closingQuote = "”"
+            case "「": closingQuote = "」"
+            case _ where character.isWhitespace:
+                if !token.isEmpty {
+                    tokens.append(token)
+                    token = ""
+                }
+            default:
+                token.append(character)
+            }
         }
         if !token.isEmpty { tokens.append(token) }
         terms = tokens.compactMap { token in

@@ -401,6 +401,27 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     #expect(!receipt.matches("after:2000-02-30"))
 }
 
+@Test func catalogSearchAcceptsTypographicPhrasesAndExclusions() {
+    let hall = "Wide “Room” Hall"
+    let demo = "Demo Pack"
+    let items = [hall, demo].map { name in
+        let plugin = Plugin(path: "/fixture/\(name).vst3", name: name, format: .vst3, scope: "当前用户", version: "1.0",
+            bundleID: "test.studio", modified: Date(), link: false)
+        return CatalogItem(plugin, override: CatalogOverride(vendor: "Desk Audio", kind: .effect))
+    }
+    let cases: [(query: String, names: [String])] = [
+        ("vendor:“Desk Audio” type:fx", [hall, demo]),
+        ("厂商:「Desk Audio」 -「Demo Pack」", [hall]),
+        ("「Wide “Room” Hall」", [hall]),
+        (#""Wide “Room” Hall""#, [hall]),
+        (#""Wide “Room” Hall"#, [hall]),
+        ("“Wide Hall”", []),
+    ]
+    for sample in cases {
+        #expect(items.filter(CatalogQuery(sample.query).matches).map(\.plugin.name) == sample.names)
+    }
+}
+
 @Test func catalogDateQueriesUseLocalDayBoundaries() throws {
     let gregorian = Calendar(identifier: .gregorian)
     let day = try #require(gregorian.date(from: DateComponents(year: 2024, month: 2, day: 29)))

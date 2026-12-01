@@ -185,3 +185,13 @@
 本机 Release 构建用 2,000 条合成记录，取九组各 12 次查询耗时均值的中位数。单日查询从 6.669 毫秒降至 0.736 毫秒，范围查询从 11.958 毫秒降至 1.252 毫秒，两种查询分别匹配 200 和 1,200 条。
 
 本机 macOS 15.5 的 67 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 含相同的 App 文件，双架构签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮增加 1,942 字节（0.047%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+### 07:44 定时迭代
+
+核对开发分支、发布记录和仓库反馈。本轮基于 0.5.0 构建 18 的 `4c9e7d0`。 [上游提交](https://github.com/simonli41/PluginShelf/commit/4c9e7d0f14405df347dbf735d3ad805d95fc089e)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 粘贴带中文引号的检索可保留完整短语 | `vendor:“Desk Audio”` 和 `厂商:「Desk Audio」` 等查询原先会把带空格的厂商名拆开。 | 识别直双引号、弯双引号和直角引号的配对。回归覆盖厂商字段、短语排除、不同引号嵌套和输入中尚未闭合的短语。 |
+
+本机 macOS 15.5 的 68 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 含相同的 App 文件，双架构签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮增加 116 字节（0.003%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
