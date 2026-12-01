@@ -401,6 +401,26 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     #expect(!receipt.matches("after:2000-02-30"))
 }
 
+@Test func catalogDateQueriesUseLocalDayBoundaries() throws {
+    let gregorian = Calendar(identifier: .gregorian)
+    let day = try #require(gregorian.date(from: DateComponents(year: 2024, month: 2, day: 29)))
+    let bounds = try #require(Calendar.current.dateInterval(of: .day, for: day))
+    let plugin = Plugin(path: "/fixture/Echo.vst3", name: "Echo", format: .vst3, scope: "当前用户", version: "1.0",
+        bundleID: "test.echo", modified: day, link: false)
+    let dates: [Date?] = [bounds.start.addingTimeInterval(-1), bounds.start, bounds.end.addingTimeInterval(-1), bounds.end, nil]
+    let items = dates.map { CatalogItem(plugin, receiptDate: $0) }
+    let cases: [(text: String, matches: [Bool])] = [
+        ("date:2024-02-29", [false, true, true, false, false]),
+        ("晚于:2024-02-29", [false, false, false, true, false]),
+        ("before:2024-02-29", [true, false, false, false, false]),
+        ("-日期:2024-02-29", [true, false, false, true, true]),
+        ("date:2023-02-29", [false, false, false, false, false]),
+    ]
+    for sample in cases {
+        #expect(items.map(CatalogQuery(sample.text).matches) == sample.matches)
+    }
+}
+
 @Test func catalogRecognizesMixedClassesAndReadsOldSnapshots() throws {
     let metadata = CatalogMetadata(name: "Looper", format: .vst3, info: [:], module: [
         "Classes": [["Category": "Audio Module Class", "Sub Categories": ["Fx|Instrument|Sampler"]]]

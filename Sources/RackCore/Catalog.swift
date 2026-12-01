@@ -141,6 +141,19 @@ public struct CatalogQuery {
         let field: String
         let value: String
         let negative: Bool
+        let dayInterval: DateInterval?
+
+        init(field: String, value: String, negative: Bool) {
+            self.field = field
+            self.value = value
+            self.negative = negative
+            switch field {
+            case "after", "before", "date", "晚于", "早于", "日期":
+                dayInterval = day(value).flatMap { Calendar.current.dateInterval(of: .day, for: $0) }
+            default:
+                dayInterval = nil
+            }
+        }
     }
     private let terms: [Term]
 
@@ -187,14 +200,12 @@ public struct CatalogQuery {
             case "path", "路径": fields = [p.path]
             case "id": fields = [p.bundleID]
             case "after", "before", "date", "晚于", "早于", "日期":
-                guard let date = item.date, let threshold = day(term.value) else { return term.negative }
-                let calendar = Calendar.current
-                let comparison = calendar.compare(date, to: threshold, toGranularity: .day)
+                guard let date = item.date, let interval = term.dayInterval else { return term.negative }
                 let matched: Bool
                 switch term.field {
-                case "after", "晚于": matched = comparison == .orderedDescending
-                case "before", "早于": matched = comparison == .orderedAscending
-                default: matched = comparison == .orderedSame
+                case "after", "晚于": matched = date >= interval.end
+                case "before", "早于": matched = date < interval.start
+                default: matched = date >= interval.start && date < interval.end
                 }
                 return matched != term.negative
             case "": fields = all
