@@ -1,0 +1,131 @@
+import Darwin
+import Foundation
+
+struct DiskInfo: Equatable, Sendable {
+    let identity: FileIdentity
+    let size: Int64
+    let modifiedSeconds: Int
+    let modifiedNanoseconds: Int
+    let type: mode_t
+
+    init(_ info: stat) {
+        identity = FileIdentity(device: info.st_dev, inode: info.st_ino,
+                                birthSeconds: info.st_birthtimespec.tv_sec, birthNanoseconds: info.st_birthtimespec.tv_nsec)
+        size = info.st_size
+        modifiedSeconds = info.st_mtimespec.tv_sec
+        modifiedNanoseconds = info.st_mtimespec.tv_nsec
+        type = info.st_mode & S_IFMT
+    }
+
+    var modified: Date { Date(timeIntervalSince1970: Double(modifiedSeconds) + Double(modifiedNanoseconds) / 1e9) }
+    var isDirectory: Bool { type == S_IFDIR }
+    var isRegular: Bool { type == S_IFREG }
+}
+
+private let directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+
+func diskError(_ code: Int32 = errno) -> POSIXError {
+    POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+}
+
+final class DiskDirectory {
+    private let descriptor: Int32
+    let device: Int32
+
+    convenience init(_ url: URL) throws {
+        try self.init(url.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return -1 }
+            return open(path, directoryFlags)
+        })
+    }
+
+    private init(_ fd: Int32) throws {
+        guard fd >= 0 else { throw diskError() }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else {
+            let error = diskError()
+            close(fd)
+            throw error
+        }
+        descriptor = fd
+        device = info.st_dev
+    }
+
+    deinit { close(descriptor) }
+
+    func child(_ name: String) throws -> DiskDirectory {
+        try Self.validate(name)
+        let directory = try DiskDirectory(openat(descriptor, name, directoryFlags))
+        guard directory.device == device else { throw ShelfError.differentVolume }
+        return directory
+    }
+
+    func makeChild(_ name: String) throws -> DiskDirectory {
+        try Self.validate(name)
+        if mkdirat(descriptor, name, 0o755) != 0, errno != EEXIST { throw diskError() }
+        return try child(name)
+    }
+
+    func info(_ name: String) throws -> DiskInfo? {
+        try Self.validate(name)
+        var info = stat()
+        if fstatat(descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0 { return DiskInfo(info) }
+        if errno == ENOENT { return nil }
+        throw diskError()
+    }
+
+    func openRegularFile(_ name: String, matching expected: DiskInfo) throws -> FileHandle {
+        try Self.validate(name)
+        let fd = openat(descriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw diskError() }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var stat = Darwin.stat()
+        guard fstat(fd, &stat) == 0 else { throw diskError() }
+        let actual = DiskInfo(stat)
+        guard actual.isRegular, actual == expected else { throw ShelfError.changed }
+        return handle
+    }
+
+    func names(limit: Int = .max) throws -> [String] {
+        let fd = openat(descriptor, ".", directoryFlags)
+        guard fd >= 0 else { throw diskError() }
+        guard let stream = fdopendir(fd) else {
+            let error = diskError()
+            close(fd)
+            throw error
+        }
+        defer { closedir(stream) }
+
+        var names: [String] = []
+        while names.count < limit {
+            errno = 0
+            guard let entry = readdir(stream) else {
+                if errno != 0 { throw diskError() }
+                break
+            }
+            let length = Int(entry.pointee.d_namlen)
+            let name = withUnsafeBytes(of: &entry.pointee.d_name) {
+                String(bytes: $0.prefix(length), encoding: .utf8)
+            }
+            if let name, !name.hasPrefix(".") { names.append(name) }
+        }
+        return names
+    }
+
+    func move(_ name: String, to destination: DiskDirectory, as newName: String,
+              identity: FileIdentity, revision: DiskInfo? = nil) throws {
+        try Self.validate(newName)
+        guard let current = try info(name), current.identity == identity,
+              revision == nil || revision == current else { throw ShelfError.changed }
+        guard renameatx_np(descriptor, name, destination.descriptor, newName, UInt32(RENAME_EXCL)) == 0 else {
+            if errno == EEXIST || errno == ENOTEMPTY { throw ShelfError.occupied }
+            throw diskError()
+        }
+    }
+
+    private static func validate(_ name: String) throws {
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.utf8.contains(0) else {
+            throw ShelfError.invalidName
+        }
+    }
+}

@@ -1,0 +1,278 @@
+import AppKit
+import InstallerShelfCore
+import SwiftUI
+
+public enum ShelfPage: String, CaseIterable, Identifiable {
+    case inbox = "待整理"
+    case archive = "已归档"
+    case history = "整理记录"
+
+    public var id: Self { self }
+    public var symbol: String {
+        switch self {
+        case .inbox: return "tray.and.arrow.down"
+        case .archive: return "archivebox"
+        case .history: return "clock.arrow.circlepath"
+        }
+    }
+}
+
+public enum ShelfScope: String, CaseIterable, Identifiable {
+    case ready = "可归档"
+    case review = "待确认"
+    case kept = "已保留"
+
+    public var id: Self { self }
+    public var symbol: String {
+        switch self {
+        case .ready: return "line.3.horizontal.decrease"
+        case .review: return "questionmark.circle"
+        case .kept: return "pin"
+        }
+    }
+
+    func matches(_ item: InstallerItem) -> Bool {
+        switch self {
+        case .ready: return !item.isRetained && !item.needsReview
+        case .review: return !item.isRetained && item.needsReview
+        case .kept: return item.isRetained
+        }
+    }
+}
+
+public enum ShelfFormat: String, Hashable {
+    case all = "全部格式"
+    case disk = "DMG"
+    case package = "PKG"
+    case compressed = "压缩包"
+    case zip = "ZIP"
+    case rar = "RAR"
+    case sevenZip = "7z"
+    case xip = "XIP"
+    case folder = "文件夹"
+    case other = "其他"
+
+    public static let categories: [Self] = [.all, .disk, .package, .compressed, .folder, .other]
+    public static let compressionFormats: [Self] = [.zip, .rar, .sevenZip, .xip]
+
+    public var category: Self { Self.compressionFormats.contains(self) ? .compressed : self }
+
+    func matches(_ item: InstallerItem) -> Bool {
+        switch self {
+        case .all: return true
+        case .disk: return item.kind == .diskImage
+        case .package: return item.kind == .package
+        case .compressed: return Self.compressionFormats.contains { $0.matches(item) }
+        case .zip, .rar, .sevenZip, .xip: return item.kind == .compressed && item.format == rawValue
+        case .folder: return item.kind == .folder
+        case .other:
+            return item.kind != .diskImage && item.kind != .package && item.kind != .folder
+                && !Self.compressed.matches(item)
+        }
+    }
+}
+
+public enum ShelfOrder: String, CaseIterable {
+    case name = "名称"
+    case recent = "最近修改"
+    case largest = "大小"
+
+    func precedes(_ lhs: InstallerItem, _ rhs: InstallerItem) -> Bool {
+        switch self {
+        case .recent where lhs.modified != rhs.modified: return lhs.modified > rhs.modified
+        case .largest where lhs.bytes != rhs.bytes: return (lhs.bytes ?? -1) > (rhs.bytes ?? -1)
+        default: return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+    }
+}
+
+public struct ShelfNotice: Identifiable {
+    public let id = UUID()
+    public let title: String
+    public var batchID: UUID?
+    public var issues: [OperationIssue] = []
+}
+
+@MainActor
+public final class ShelfModel: ObservableObject {
+    @Published public var page: ShelfPage = .inbox {
+        didSet {
+            guard page != oldValue else { return }
+            query = ""
+            format = .all
+            selectedItemID = nil
+        }
+    }
+    @Published public var scope: ShelfScope = .ready {
+        didSet {
+            if scope != oldValue && format.category != .compressed { format = .all }
+        }
+    }
+    @Published public var format: ShelfFormat = .all
+    @Published public var order: ShelfOrder = .name
+    @Published public var query = ""
+    @Published public var selectedItemID: String?
+    @Published public var selectedBatchID: UUID?
+    @Published public var searchRequest: UUID?
+    @Published public var presentedIssues: ShelfNotice?
+    @Published public private(set) var notice: ShelfNotice?
+    @Published public private(set) var busy: String?
+    @Published public private(set) var snapshot: ShelfSnapshot?
+    @Published public private(set) var loadError: String?
+    @Published private var checks: [String: Check] = [:]
+
+    private let store: ShelfStore
+    public var locations: ShelfLocations { store.locations }
+
+    public init(store: ShelfStore = ShelfStore()) { self.store = store }
+
+    public var visibleItems: [InstallerItem] {
+        let items = page == .archive ? snapshot?.archived : snapshot?.downloads.filter(scope.matches)
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (items ?? []).filter { item in
+            format.matches(item) && (search.isEmpty || item.name.localizedStandardContains(search)
+                                      || item.origin?.originalName.localizedStandardContains(search) == true)
+        }.sorted(by: order.precedes)
+    }
+
+    public var checkedItems: [InstallerItem] {
+        page == .inbox ? visibleItems.filter(isChecked) : []
+    }
+
+    public var canArchive: Bool {
+        guard busy == nil, loadError == nil, let snapshot, snapshot.journalWarning == nil else { return false }
+        if case .unavailable = snapshot.availability { return false }
+        return true
+    }
+
+    public var archiveExists: Bool {
+        if case .available? = snapshot?.availability { return true }
+        return false
+    }
+
+    public func count(in scope: ShelfScope) -> Int {
+        snapshot?.downloads.filter(scope.matches).count ?? 0
+    }
+
+    public func isChecked(_ item: InstallerItem) -> Bool {
+        guard !item.isRetained else { return false }
+        if let check = checks[item.id], check.identity == item.identity { return check.value }
+        return !item.needsReview
+    }
+
+    public func setChecked(_ checked: Bool, for item: InstallerItem) {
+        checks[item.id] = Check(identity: item.identity, value: checked)
+    }
+
+    public func toggleAll(_ items: [InstallerItem]) {
+        let checked = !items.allSatisfy(isChecked)
+        for item in items { setChecked(checked, for: item) }
+    }
+
+    public func focusSearch() {
+        if page == .history { page = .inbox }
+        searchRequest = UUID()
+    }
+
+    public func start() {
+        guard snapshot == nil, busy == nil else { return }
+        refresh()
+    }
+
+    public func refresh() {
+        guard busy == nil else { return }
+        busy = "正在扫描下载文件夹"
+        Task {
+            await readSnapshot()
+            busy = nil
+        }
+    }
+
+    public func archiveChecked() {
+        let items = checkedItems
+        guard canArchive, !items.isEmpty else { return }
+        perform("正在归档") {
+            let report = try await $0.archive(items)
+            return ShelfNotice(title: report.count > 0 ? "已归档 \(report.count) 项" : "本次未归档项目",
+                               batchID: report.batchID, issues: report.issues)
+        }
+    }
+
+    public func restore(batchID: UUID, entryID: UUID? = nil) {
+        perform("正在恢复") {
+            let report = try await $0.restore(batchID: batchID, entries: entryID.map { [$0] })
+            return ShelfNotice(title: report.count > 0 ? "已恢复 \(report.count) 项" : "本次未恢复项目",
+                               issues: report.issues)
+        }
+    }
+
+    public func toggleRetained(_ item: InstallerItem) {
+        perform("正在更新保留项目") {
+            try await $0.setRetained(!item.isRetained, item: item)
+            return ShelfNotice(title: item.isRetained ? "已重新纳入待整理" : "已设为留在下载")
+        }
+    }
+
+    public func showIssues(_ title: String, message: String) {
+        presentedIssues = ShelfNotice(title: title, issues: [OperationIssue(item: "", message: message)])
+    }
+
+    public func itemURL(_ item: InstallerItem, on page: ShelfPage) -> URL {
+        (page == .archive ? locations.archive : locations.downloads).appendingPathComponent(item.name)
+    }
+
+    public func reveal(_ item: InstallerItem, on page: ShelfPage) {
+        NSWorkspace.shared.activateFileViewerSelecting([itemURL(item, on: page)])
+    }
+
+    public func copyPath(_ item: InstallerItem, on page: ShelfPage) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(itemURL(item, on: page).path, forType: .string)
+    }
+
+    public func dismissNotice() { notice = nil }
+
+    @discardableResult
+    public func readSnapshot() async -> Bool {
+        do {
+            let updated = try await store.snapshot()
+            let identities = Dictionary(uniqueKeysWithValues: updated.downloads.map { ($0.id, $0.identity) })
+            checks = checks.filter { identities[$0.key] == $0.value.identity }
+            snapshot = updated
+            loadError = nil
+            return true
+        } catch {
+            snapshot = nil
+            loadError = Self.scanMessage(error)
+            return false
+        }
+    }
+
+    private func perform(_ status: String, action: @escaping (ShelfStore) async throws -> ShelfNotice) {
+        guard busy == nil, snapshot?.journalWarning == nil else { return }
+        busy = status
+        Task {
+            do {
+                notice = try await action(store)
+            } catch {
+                notice = ShelfNotice(title: "操作未完成", issues: [OperationIssue(item: "", message: error.localizedDescription)])
+            }
+            await readSnapshot()
+            busy = nil
+        }
+    }
+
+    private static func scanMessage(_ error: Error) -> String {
+        guard let diskError = error as? POSIXError else { return error.localizedDescription }
+        switch diskError.code {
+        case .EPERM, .EACCES: return "请在「系统设置 → 隐私与安全性 → 文件与文件夹」允许本应用访问「下载」，再刷新。"
+        case .ENOENT: return "找不到当前用户的「下载」文件夹。"
+        default: return error.localizedDescription
+        }
+    }
+
+    private struct Check {
+        let identity: FileIdentity
+        let value: Bool
+    }
+}

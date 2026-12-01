@@ -1,4 +1,5 @@
 import AppKit
+import InstallerShelfWorkflow
 import Foundation
 import SwiftUI
 import Testing
@@ -143,10 +144,10 @@ private func renderLibraryPreviews(from model: Model, defaults: UserDefaults, di
 }
 
 @MainActor
-private func render<Content: View>(_ content: Content, defaults: UserDefaults, in location: URL, dark: Bool = false,
-                                  width: CGFloat = 1280, height: CGFloat = 740) async throws {
+func render<Content: View>(_ content: Content, defaults: UserDefaults, in location: URL, dark: Bool = false,
+                                  width: CGFloat = 1280, height: CGFloat = 740, installers: ShelfModel? = nil) async throws {
     _ = NSApplication.shared
-    let host = NSHostingView(rootView: content.defaultAppStorage(defaults)
+    let host = NSHostingView(rootView: content.environmentObject(installers ?? ShelfModel()).defaultAppStorage(defaults)
         .environment(\.controlActiveState, .key)
         .environment(\.locale, Locale(identifier: "zh_CN")))
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),

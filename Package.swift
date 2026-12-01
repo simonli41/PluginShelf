@@ -7,8 +7,12 @@ let package = Package(
     products: [.executable(name: "PluginShelf", targets: ["PluginShelf"])],
     targets: [
         .target(name: "RackCore"),
-        .executableTarget(name: "PluginShelf", dependencies: ["RackCore"]),
+        .systemLibrary(name: "CArchive"),
+        .target(name: "InstallerShelfCore", dependencies: ["CArchive"]),
+        .target(name: "InstallerShelfWorkflow", dependencies: ["InstallerShelfCore"]),
+        .executableTarget(name: "PluginShelf", dependencies: ["RackCore", "InstallerShelfCore", "InstallerShelfWorkflow"]),
+        .testTarget(name: "InstallerShelfTests", dependencies: ["InstallerShelfCore", "InstallerShelfWorkflow"]),
         .testTarget(name: "RackCoreTests", dependencies: ["RackCore"]),
-        .testTarget(name: "PluginShelfTests", dependencies: ["PluginShelf", "RackCore"])
+        .testTarget(name: "PluginShelfTests", dependencies: ["PluginShelf", "RackCore", "InstallerShelfCore", "InstallerShelfWorkflow"])
     ]
 )

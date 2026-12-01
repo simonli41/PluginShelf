@@ -1,3 +1,4 @@
+import InstallerShelfWorkflow
 import RackCore
 import SwiftUI
 
@@ -25,11 +26,12 @@ enum Launcher {
 
 struct PluginShelfApp: App {
     @StateObject private var model = Model()
+    @StateObject private var installers = ShelfModel()
     @AppStorage(ShelfAppearance.storageKey) private var appearance: ShelfAppearance = .system
 
     var body: some Scene {
         Window("PluginShelf", id: "main") {
-            MainView(appearance: $appearance).environmentObject(model)
+            MainView(appearance: $appearance).environmentObject(model).environmentObject(installers)
                 .frame(minWidth: 890, minHeight: 560)
                 .preferredColorScheme(appearance.colorScheme)
                 .onChange(of: appearance, initial: true) { _, value in value.apply() }
@@ -42,8 +44,16 @@ struct PluginShelfApp: App {
                 Menu("外观") { ShelfAppearancePicker(selection: $appearance) }
             }
             CommandMenu("插件") {
-                Button("搜索插件库") { model.focusLibrarySearch() }.keyboardShortcut("f")
-                Button("刷新插件库") { model.refresh() }.keyboardShortcut("r").disabled(model.busy != nil)
+                if model.page == .installers {
+                    Button("搜索安装包") { installers.focusSearch() }.keyboardShortcut("f")
+                    Button("刷新下载文件夹") { installers.refresh() }.keyboardShortcut("r").disabled(installers.busy != nil)
+                    Button("归档已勾选项目") { installers.archiveChecked() }
+                        .keyboardShortcut("a", modifiers: [.command, .shift])
+                        .disabled(!installers.canArchive || installers.checkedItems.isEmpty)
+                } else {
+                    Button("搜索插件库") { model.focusLibrarySearch() }.keyboardShortcut("f")
+                    Button("刷新插件库") { model.refresh() }.keyboardShortcut("r").disabled(model.busy != nil)
+                }
                 Button("安装本地插件…") { model.install() }.keyboardShortcut("o").disabled(model.busy != nil)
                 Button("导出插件清单…") { model.export() }.keyboardShortcut("e", modifiers: [.command, .shift])
             }
@@ -53,6 +63,7 @@ struct PluginShelfApp: App {
 
 struct MainView: View {
     @EnvironmentObject private var m: Model
+    @EnvironmentObject private var installers: ShelfModel
     @Environment(\.shelfColors) private var colors
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var finder = false
@@ -80,12 +91,13 @@ struct MainView: View {
                     case .receipts: ReceiptView()
                     case .vault: HistoryView(finder: finder)
                     case .snapshots: SnapshotView()
+                    case .installers: InstallerManagementView()
                     }
                 }
                 .frame(maxHeight: .infinity)
-                .disabled(m.busy != nil)
+                .disabled(m.page != .installers && m.busy != nil)
                 .transition(.opacity)
-                if !m.warnings.isEmpty {
+                if m.page != .installers && !m.warnings.isEmpty {
                     Button("查看 \(m.warnings.count) 条扫描提示", systemImage: "exclamationmark.triangle") {
                         warnings = true
                     }.buttonStyle(ShelfButtonStyle(.quiet, compact: true))
@@ -99,11 +111,15 @@ struct MainView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button("搜索", systemImage: "magnifyingglass") { m.focusLibrarySearch() }
-                    .help("搜索插件库（⌘F）")
-                Button("刷新", systemImage: "arrow.clockwise") { m.refresh() }
-                    .help("刷新插件库（⌘R）")
-                    .disabled(m.busy != nil)
+                Button("搜索", systemImage: "magnifyingglass") {
+                    if m.page == .installers { installers.focusSearch() } else { m.focusLibrarySearch() }
+                }
+                .help(m.page == .installers ? "搜索安装包（⌘F）" : "搜索插件库（⌘F）")
+                Button("刷新", systemImage: "arrow.clockwise") {
+                    if m.page == .installers { installers.refresh() } else { m.refresh() }
+                }
+                .help(m.page == .installers ? "刷新下载文件夹（⌘R）" : "刷新插件库（⌘R）")
+                .disabled(m.page == .installers ? installers.busy != nil : m.busy != nil)
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -143,7 +159,7 @@ struct MainView: View {
             if #available(macOS 26, *) { destinations }
             else { destinations.scrollContentBackground(.hidden) }
 
-            if let busy = m.busy {
+            if let busy = m.page == .installers ? installers.busy : m.busy {
                 HStack(alignment: .top, spacing: 7) {
                     ProgressView().controlSize(.small)
                     Text(busy).shelfType(.supporting).foregroundStyle(colors.muted)
@@ -157,13 +173,17 @@ struct MainView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Button("保护与忽略规则", systemImage: "lock.shield") { rules = true }
-                    .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
-                Toggle("Finder 协助移动", isOn: $finder)
-                    .toggleStyle(.checkbox).controlSize(.small)
-                    .shelfType(.label).foregroundStyle(colors.muted)
-                    .padding(.horizontal, 11)
-                    .help("普通移动被拒时，让 Finder 请求系统授权。仅在此次打开期间生效。")
+                if m.page == .installers {
+                    InstallerFolderButtons()
+                } else {
+                    Button("保护与忽略规则", systemImage: "lock.shield") { rules = true }
+                        .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
+                    Toggle("Finder 协助移动", isOn: $finder)
+                        .toggleStyle(.checkbox).controlSize(.small)
+                        .shelfType(.label).foregroundStyle(colors.muted)
+                        .padding(.horizontal, 11)
+                        .help("普通移动被拒时，让 Finder 请求系统授权。仅在此次打开期间生效。")
+                }
             }
             .padding(.horizontal, 9)
             .padding(.bottom, 14)
@@ -171,8 +191,13 @@ struct MainView: View {
     }
 
     private var destinations: some View {
-        List(Page.allCases, id: \.self, selection: $m.page) { page in
-            destination(page).tag(page)
+        List(selection: $m.page) {
+            Section("资源库") {
+                ForEach([Page.library, .receipts, .installers], id: \.self, content: destination)
+            }
+            Section("维护") {
+                ForEach([Page.vault, .snapshots], id: \.self, content: destination)
+            }
         }
         .listStyle(.sidebar)
     }
@@ -182,6 +207,7 @@ struct MainView: View {
             .shelfType(.control, weight: .medium)
             .padding(.vertical, 6)
             .modifier(ShelfRowSelection(selected: m.page == page, sidebar: true))
+            .tag(page)
     }
 
     private var subtitle: String {
@@ -192,6 +218,12 @@ struct MainView: View {
         case .receipts: return "按安装包检查插件、独立程序与关联文件"
         case .vault: return "恢复停用项、撤销目录整理或处理暂存文件"
         case .snapshots: return "查看安装前后新增、移除和变更的插件"
+        case .installers:
+            switch installers.page {
+            case .inbox: return "将勾选的安装包移到「下载」里的「安装包归档」。"
+            case .archive: return "下载 / 安装包归档"
+            case .history: return "按批次查看归档记录，或恢复到下载文件夹。"
+            }
         }
     }
 }

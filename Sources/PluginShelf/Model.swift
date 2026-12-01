@@ -5,9 +5,11 @@ import RackCore
 
 enum Page: String, CaseIterable {
     case library = "插件库", receipts = "安装收据", vault = "恢复区", snapshots = "清单对比"
+    case installers = "安装包"
     var symbol: String {
         switch self { case .library: return "slider.vertical.3"; case .receipts: return "doc.text.magnifyingglass"
-        case .vault: return "archivebox"; case .snapshots: return "square.stack.3d.up" }
+        case .vault: return "archivebox"; case .snapshots: return "square.stack.3d.up"
+        case .installers: return "shippingbox" }
     }
 }
 struct Plan: Identifiable {
