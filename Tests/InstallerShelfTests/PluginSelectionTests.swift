@@ -55,6 +55,52 @@ import Testing
     #expect(try f.contents("B.clap/Contents/MacOS/B") == "installer")
 }
 
+@MainActor @Test func viewingRecognitionResultsReusesUnchangedFilesAndRechecksChangedContent() async throws {
+    let f = try ShelfFixture()
+    try f.zip("A.zip", entries: ["sample.wav": "sample"])
+    let replaced = try f.zip("B.zip", entries: ["old.wav": "sample"])
+    try f.file("C.pkg/Contents/Payload/readme.txt")
+    let removed = try f.file("Removed.pkg")
+    let model = ShelfModel(store: f.store)
+    try #require(await model.readSnapshot())
+    model.chooseCategory(.audioPlugins)
+    try await idlePlugins(model)
+    let unchanged = try #require(model.snapshot?.downloads.first { $0.name == "A.zip" })
+    let directory = try #require(model.snapshot?.downloads.first { $0.name == "C.pkg" })
+    #expect(model.recognitionReport == nil && model.visibleItems.isEmpty)
+    #expect(model.audioResult(unchanged, on: .inbox).verdict == .notFound)
+
+    try FileManager.default.removeItem(at: replaced)
+    try f.zip("B.zip", entries: ["Delay.vst3/Contents/MacOS/Delay": "vst3"])
+    try f.file("C.pkg/Contents/Payload/Delay.clap/Contents/MacOS/Delay")
+    try FileManager.default.removeItem(at: removed)
+    model.showPluginRecognitionResults()
+    let report = try #require(model.recognitionReport)
+    var cachedVerdict: AudioPluginVerdict?
+    let observed = report.$currentName.sink { name in
+        if name == unchanged.name { cachedVerdict = model.audioResult(unchanged, on: .inbox).verdict }
+    }
+    try await idlePlugins(model)
+    observed.cancel()
+    #expect(cachedVerdict == .notFound)
+    #expect(report.phase == .complete && report.total == 3 && report.completed == 3)
+    let confirmed = try #require(report.groups[.confirmed])
+    #expect(confirmed.map(\.item.name) == ["B.zip", "C.pkg"])
+    #expect(confirmed.last?.item.modified == directory.modified)
+    #expect(report.groups[.notFound]?.map(\.item.name) == [unchanged.name])
+
+    model.startPluginRecognition()
+    let refreshed = try #require(model.recognitionReport)
+    var refreshedVerdict: AudioPluginVerdict?
+    let observedRefresh = refreshed.$currentName.sink { name in
+        if name == unchanged.name { refreshedVerdict = model.audioResult(unchanged, on: .inbox).verdict }
+    }
+    try await idlePlugins(model)
+    observedRefresh.cancel()
+    #expect(refreshedVerdict == AudioPluginInspection.initial(for: unchanged).verdict)
+    #expect(refreshed.groups[.notFound]?.map(\.item.name) == [unchanged.name])
+}
+
 @MainActor @Test func reportSelectionSeparatesLocationsAndSuspectsAndRechecksFileIdentityBeforeMoving() async throws {
     let f = try ShelfFixture()
     try f.file("A.clap/Contents/MacOS/A")

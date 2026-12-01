@@ -432,6 +432,15 @@ public final class ShelfModel: ObservableObject {
     }
 
     public func startPluginRecognition(presentReport: Bool = true) {
+        recognizePlugins(presentReport: presentReport, reusingAudio: presentReport ? .none : .all)
+    }
+
+    public func showPluginRecognitionResults() {
+        // Changes below a folder's root can leave its own revision unchanged.
+        recognizePlugins(presentReport: true, reusingAudio: .regularFiles)
+    }
+
+    private func recognizePlugins(presentReport: Bool, reusingAudio: AudioReuse) {
         if let activeRecognition {
             if presentReport { recognitionReport = activeRecognition }
             return
@@ -453,7 +462,7 @@ public final class ShelfModel: ObservableObject {
                 try Task.checkCancellation()
                 let updated = try await store.snapshot()
                 try Task.checkCancellation()
-                apply(updated, preservingAudio: !presentReport)
+                apply(updated, reusingAudio: reusingAudio)
                 if case let .unavailable(reason) = updated.availability {
                     report.archiveWarning = "无法检查归档文件夹。" + reason
                 }
@@ -517,7 +526,7 @@ public final class ShelfModel: ObservableObject {
         do {
             let updated = try await source.snapshot()
             guard source === store else { return false }
-            apply(updated, preservingAudio: preservingAudio)
+            apply(updated, reusingAudio: preservingAudio ? .all : .none)
             return true
         } catch {
             guard source === store else { return false }
@@ -528,13 +537,15 @@ public final class ShelfModel: ObservableObject {
         }
     }
 
-    private func apply(_ updated: ShelfSnapshot, preservingAudio: Bool = false) {
+    private enum AudioReuse { case none, regularFiles, all }
+
+    private func apply(_ updated: ShelfSnapshot, reusingAudio: AudioReuse = .none) {
         cancelRowInspections()
         var reusable: Set<URL> = []
-        if preservingAudio, let before = snapshot {
+        if reusingAudio != .none, let before = snapshot {
             for (page, old, current) in [(ShelfPage.inbox, before.downloads, updated.downloads), (.archive, before.archived, updated.archived)] {
                 let revisions = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
-                for item in current {
+                for item in current where reusingAudio == .all || item.bytes != nil {
                     if let prior = revisions[item.id], Self.sameRevision(prior, item) {
                         reusable.insert(itemURL(item, on: page))
                     }
