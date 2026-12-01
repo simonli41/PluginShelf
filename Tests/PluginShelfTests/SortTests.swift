@@ -68,4 +68,11 @@ import Testing
     legacy.removeValue(forKey: "familyKey")
     reopened.loadSearch(try JSONDecoder().decode(SavedSearch.self, from: JSONSerialization.data(withJSONObject: legacy)))
     #expect(reopened.focusedFamily == nil && reopened.visibleCatalog.count == fixtures.count)
+
+    reopened.catalogFilter.familiesOnly = true
+    reopened.format = .vst3
+    let catalog = reopened.catalog
+    let families = Dictionary(grouping: catalog, by: \.familyKey)
+    #expect(reopened.visibleCatalog(in: catalog, families: families).map(\.id) == ["desk-vst3"])
+    #expect(reopened.visibleCatalog.map(\.id) == ["desk-vst3"])
 }

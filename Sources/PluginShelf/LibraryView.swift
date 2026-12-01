@@ -17,8 +17,8 @@ struct LibraryView: View {
 
     var body: some View {
         let catalog = m.catalog
-        let rows = m.visibleCatalog(in: catalog)
         let families = Dictionary(grouping: catalog, by: \.familyKey)
+        let rows = m.visibleCatalog(in: catalog, families: families)
         let tokens = filterTokens(families: families)
         let selected = rows.filter { m.selected.contains($0.id) }
         GeometryReader { geometry in

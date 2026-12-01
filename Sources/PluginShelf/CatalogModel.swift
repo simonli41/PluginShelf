@@ -90,8 +90,8 @@ extension Model {
         librarySearchRequest = UUID()
     }
 
-    func visibleCatalog(in all: [CatalogItem]) -> [CatalogItem] {
-        let counts = Dictionary(grouping: all, by: \.familyKey).mapValues(\.count)
+    func visibleCatalog(in all: [CatalogItem], families: [String: [CatalogItem]]? = nil) -> [CatalogItem] {
+        let familyGroups = families ?? (catalogFilter.familiesOnly ? Dictionary(grouping: all, by: \.familyKey) : [:])
         let search = CatalogQuery(query)
         let vendor = catalogFilter.vendor.map(VendorCatalog.canonicalName)
         let now = Date()
@@ -103,7 +103,7 @@ extension Model {
                 (item.kind == .mixed && [.effect, .instrument].contains(catalogFilter.kind))) &&
             (!catalogFilter.receiptOnly || item.receiptDate != nil) &&
             (!catalogFilter.favoritesOnly || item.favorite) &&
-            (!catalogFilter.familiesOnly || counts[item.familyKey, default: 0] > 1) &&
+            (!catalogFilter.familiesOnly || (familyGroups[item.familyKey]?.count ?? 0) > 1) &&
             (focusedFamily == nil || focusedFamily == item.familyKey) &&
             catalogFilter.period.includes(item.date, now: now) && search.matches(item)
         }.sorted { a, b in
