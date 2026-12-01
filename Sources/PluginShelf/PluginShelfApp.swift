@@ -1,4 +1,3 @@
-import InstallerShelfUI
 import InstallerShelfWorkflow
 import RackCore
 import SwiftUI
@@ -46,7 +45,11 @@ struct PluginShelfApp: App {
             }
             CommandMenu("插件") {
                 if model.page == .installers {
-                    InstallerShelfActions(model: installers)
+                    Button("搜索安装包") { installers.focusSearch() }.keyboardShortcut("f")
+                    Button("刷新下载文件夹") { installers.refresh() }.keyboardShortcut("r").disabled(installers.busy != nil)
+                    Button("归档已勾选项目") { installers.archiveChecked() }
+                        .keyboardShortcut("a", modifiers: [.command, .shift])
+                        .disabled(!installers.canArchive || installers.checkedItems.isEmpty)
                 } else {
                     Button("搜索插件库") { model.focusLibrarySearch() }.keyboardShortcut("f")
                     Button("刷新插件库") { model.refresh() }.keyboardShortcut("r").disabled(model.busy != nil)
@@ -60,6 +63,7 @@ struct PluginShelfApp: App {
 
 struct MainView: View {
     @EnvironmentObject private var m: Model
+    @EnvironmentObject private var installers: ShelfModel
     @Environment(\.shelfColors) private var colors
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var finder = false
@@ -72,32 +76,6 @@ struct MainView: View {
     }
 
     var body: some View {
-        Group {
-            if m.page == .installers {
-                InstallerShelfWorkspace()
-                    .toolbar {
-                        ToolbarItem(placement: .navigation) {
-                            Button("返回 PluginShelf", systemImage: "chevron.backward") { m.page = m.installerReturnPage }
-                                .labelStyle(.titleAndIcon)
-                                .keyboardShortcut("[", modifiers: .command)
-                                .help("返回 PluginShelf（⌘[）")
-                        }
-                    }
-            } else {
-                pluginWorkspace
-            }
-        }
-        .onChange(of: m.page) { _, page in if page == .receipts { m.loadReceipts() } }
-        .sheet(item: $m.plan) { plan in DeactivationSheet(plan: plan, finder: finder).environmentObject(m) }
-        .sheet(item: $m.organizePlan) { plan in OrganizationSheet(plan: plan).environmentObject(m) }
-        .sheet(isPresented: $rules) { RulesView().environmentObject(m) }
-        .sheet(isPresented: $warnings) { TextReport(title: "扫描提示", lines: m.warnings) }
-        .alert("操作提示", isPresented: Binding(get: { m.message != nil }, set: { if !$0 { m.message = nil } })) {
-            Button("好") { m.message = nil }
-        } message: { Text(m.message ?? "") }
-    }
-
-    private var pluginWorkspace: some View {
         NavigationSplitView {
             Group {
                 if #available(macOS 26, *) { sidebar }
@@ -113,13 +91,13 @@ struct MainView: View {
                     case .receipts: ReceiptView()
                     case .vault: HistoryView(finder: finder)
                     case .snapshots: SnapshotView()
-                    case .installers: EmptyView() // This route presents the complete InstallerShelf workspace.
+                    case .installers: InstallerWorkspace(model: installers)
                     }
                 }
                 .frame(maxHeight: .infinity)
-                .disabled(m.busy != nil)
+                .disabled(m.page != .installers && m.busy != nil)
                 .transition(.opacity)
-                if !m.warnings.isEmpty {
+                if m.page != .installers && !m.warnings.isEmpty {
                     Button("查看 \(m.warnings.count) 条扫描提示", systemImage: "exclamationmark.triangle") {
                         warnings = true
                     }.buttonStyle(ShelfButtonStyle(.quiet, compact: true))
@@ -133,11 +111,15 @@ struct MainView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button("搜索", systemImage: "magnifyingglass") { m.focusLibrarySearch() }
-                    .help("搜索插件库（⌘F）")
-                Button("刷新", systemImage: "arrow.clockwise") { m.refresh() }
-                    .help("刷新插件库（⌘R）")
-                    .disabled(m.busy != nil)
+                Button("搜索", systemImage: "magnifyingglass") {
+                    if m.page == .installers { installers.focusSearch() } else { m.focusLibrarySearch() }
+                }
+                .help(m.page == .installers ? "搜索安装包（⌘F）" : "搜索插件库（⌘F）")
+                Button("刷新", systemImage: "arrow.clockwise") {
+                    if m.page == .installers { installers.refresh() } else { m.refresh() }
+                }
+                .help(m.page == .installers ? "刷新下载文件夹（⌘R）" : "刷新插件库（⌘R）")
+                .disabled(m.page == .installers ? installers.busy != nil : m.busy != nil)
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -153,6 +135,14 @@ struct MainView: View {
         }
         .shelfType(.body)
         .tint(colors.primary)
+        .onChange(of: m.page) { _, page in if page == .receipts { m.loadReceipts() } }
+        .sheet(item: $m.plan) { plan in DeactivationSheet(plan: plan, finder: finder).environmentObject(m) }
+        .sheet(item: $m.organizePlan) { plan in OrganizationSheet(plan: plan).environmentObject(m) }
+        .sheet(isPresented: $rules) { RulesView().environmentObject(m) }
+        .sheet(isPresented: $warnings) { TextReport(title: "扫描提示", lines: m.warnings) }
+        .alert("操作提示", isPresented: Binding(get: { m.message != nil }, set: { if !$0 { m.message = nil } })) {
+            Button("好") { m.message = nil }
+        } message: { Text(m.message ?? "") }
     }
 
     private var sidebar: some View {
@@ -169,7 +159,7 @@ struct MainView: View {
             if #available(macOS 26, *) { destinations }
             else { destinations.scrollContentBackground(.hidden) }
 
-            if let busy = m.busy {
+            if let busy = m.page == .installers ? installers.busy : m.busy {
                 HStack(alignment: .top, spacing: 7) {
                     ProgressView().controlSize(.small)
                     Text(busy).shelfType(.supporting).foregroundStyle(colors.muted)

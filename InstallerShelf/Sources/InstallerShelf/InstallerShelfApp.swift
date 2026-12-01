@@ -3,20 +3,20 @@ import InstallerShelfCore
 import InstallerShelfWorkflow
 import SwiftUI
 
-public struct InstallerShelfScene: Scene {
-    public init() {}
-
+@main
+struct InstallerShelfApp: App {
     @StateObject private var model = ShelfModel()
     @AppStorage(ShelfAppearance.storageKey) private var appearance: ShelfAppearance = .system
 
-    public var body: some Scene {
+    var body: some Scene {
         Window("InstallerShelf", id: "main") {
-            InstallerShelfWorkspace()
+            MainView(appearance: $appearance)
                 .environmentObject(model)
                 .environment(\.locale, Locale(identifier: "zh_CN"))
                 .frame(minWidth: 900, minHeight: 570)
                 .preferredColorScheme(appearance.colorScheme)
                 .onChange(of: appearance, initial: true) { _, value in value.apply() }
+                .task { model.start() }
         }
         .defaultSize(width: 1280, height: 760)
         .windowToolbarStyle(.unified)
@@ -25,34 +25,23 @@ public struct InstallerShelfScene: Scene {
                 Menu("外观") { ShelfAppearancePicker(selection: $appearance) }
             }
             CommandMenu("整理") {
-                InstallerShelfActions(model: model)
+                Button("搜索安装包") { model.focusSearch() }.keyboardShortcut("f")
+                Button("刷新下载文件夹") { model.refresh() }.keyboardShortcut("r")
+                    .disabled(model.busy != nil)
+                Button("归档已勾选项目") { model.archiveChecked() }.keyboardShortcut("a", modifiers: [.command, .shift])
+                    .disabled(!model.canArchive || model.checkedItems.isEmpty)
             }
         }
     }
 }
 
-public struct InstallerShelfActions: View {
-    @ObservedObject private var model: ShelfModel
-    public init(model: ShelfModel) { self.model = model }
-
-    public var body: some View {
-        Button("搜索安装包") { model.focusSearch() }.keyboardShortcut("f")
-        Button("刷新下载文件夹") { model.refresh() }.keyboardShortcut("r")
-            .disabled(model.busy != nil)
-        Button("归档已勾选项目") { model.archiveChecked() }.keyboardShortcut("a", modifiers: [.command, .shift])
-            .disabled(!model.canArchive || model.checkedItems.isEmpty)
-    }
-}
-
-public struct InstallerShelfWorkspace: View {
-    public init() {}
-
+struct MainView: View {
     @EnvironmentObject private var model: ShelfModel
     @Environment(\.shelfColors) private var colors
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(ShelfAppearance.storageKey) private var appearance: ShelfAppearance = .system
+    @Binding var appearance: ShelfAppearance
 
-    public var body: some View {
+    var body: some View {
         NavigationSplitView {
             sidebar.navigationSplitViewColumnWidth(min: 176, ideal: 202, max: 228)
         } detail: {
@@ -94,8 +83,6 @@ public struct InstallerShelfWorkspace: View {
         }
         .shelfType(.body)
         .tint(colors.primary)
-        .environment(\.locale, Locale(identifier: "zh_CN"))
-        .task { model.start() }
         .sheet(item: $model.presentedIssues) { notice in
             IssueSheet(notice: notice)
         }

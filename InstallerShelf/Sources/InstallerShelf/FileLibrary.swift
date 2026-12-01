@@ -137,21 +137,8 @@ struct FileLibrary: View {
                 let style = colors.kind(item.kind)
                 HStack(spacing: 9) {
                     ShelfSymbol(name: item.kind.symbol, fill: style.fill, ink: style.ink, size: 28)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(item.name).shelfType(.control)
-                            .lineLimit(1).truncationMode(.middle)
-                        let audio = model.audioResult(item, on: page)
-                        if audio.verdict == .confirmed || audio.verdict == .possible {
-                            Label(audio.verdict == .confirmed ? "音频插件" : "疑似插件",
-                                  systemImage: audio.verdict == .confirmed ? "waveform" : "questionmark.circle")
-                                .shelfType(.supporting)
-                                .foregroundStyle(colors.rowInk(selected: item.id == model.selectedItemID, secondary: true))
-                                .help(audio.verdict.rawValue + " · " + audio.formats.joined(separator: "、"))
-                        }
-                    }
-                }
-                .task(id: AudioRequest(item: item.id, page: page, generation: model.audioGeneration)) {
-                    await model.checkAudio(item, on: page)
+                    Text(item.name).shelfType(.control)
+                        .lineLimit(1).truncationMode(.middle)
                 }
                 .padding(.vertical, 2)
                 .help(item.name)
@@ -288,12 +275,6 @@ struct FileLibrary: View {
     }
 }
 
-private struct AudioRequest: Hashable {
-    let item: String
-    let page: ShelfPage
-    let generation: Int
-}
-
 struct FileInspector: View {
     @EnvironmentObject private var model: ShelfModel
     @Environment(\.shelfColors) private var colors
@@ -340,7 +321,6 @@ struct FileInspector: View {
                     }
                 }
             }
-            audioDetails(item)
             VStack(alignment: .leading, spacing: 9) {
                 if page == .inbox { attribute("识别依据", item.matchText) }
                 if let origin = item.origin {
@@ -380,42 +360,6 @@ struct FileInspector: View {
                     .disabled(model.busy != nil || model.snapshot?.journalWarning != nil)
                 }
             }
-        }
-    }
-
-    private func audioDetails(_ item: InstallerItem) -> some View {
-        let audio = model.audioResult(item, on: page)
-        let checking = model.isCheckingAudio(item, on: page)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "waveform")
-                Text(checking ? "正在检查音频插件…" : audio.verdict.rawValue)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .shelfType(.control).foregroundStyle(colors.ink)
-            if !audio.formats.isEmpty {
-                Text(audio.formats.joined(separator: " · "))
-                    .shelfType(.label).foregroundStyle(colors.onPrimaryContainer)
-            }
-            if !checking {
-                ForEach(Array(audio.evidence.enumerated()), id: \.offset) { _, line in
-                    Text(line).shelfType(.supporting).foregroundStyle(colors.muted)
-                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                }
-            }
-            if item.isDiskImage || audio.hasEmbeddedDiskImage {
-                Button(item.isDiskImage ? "检查映像内容" : "检查内部映像", systemImage: "opticaldisc") {
-                    Task { await model.checkAudio(item, on: page, includingDiskImage: true) }
-                }
-                .buttonStyle(ShelfButtonStyle(.outlined, compact: true))
-                .disabled(checking)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(11)
-        .modifier(ShelfCard(radius: ShelfMetrics.insetRadius))
-        .task(id: AudioRequest(item: item.id, page: page, generation: model.audioGeneration)) {
-            await model.checkAudio(item, on: page)
         }
     }
 

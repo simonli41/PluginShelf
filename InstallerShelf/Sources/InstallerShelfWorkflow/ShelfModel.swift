@@ -121,10 +121,6 @@ public final class ShelfModel: ObservableObject {
     @Published public private(set) var loadError: String?
     @Published private var checks: [String: Check] = [:]
 
-    @Published public private(set) var audioGeneration = 0
-    @Published private var audioResults: [URL: AudioPluginInspection] = [:]
-    @Published private var audioWork: [URL: Task<AudioPluginInspection, Never>] = [:]
-    private let audioInspector = AudioPluginInspector()
     private let store: ShelfStore
     public var locations: ShelfLocations { store.locations }
 
@@ -225,35 +221,6 @@ public final class ShelfModel: ObservableObject {
         (page == .archive ? locations.archive : locations.downloads).appendingPathComponent(item.name)
     }
 
-    public func audioResult(_ item: InstallerItem, on page: ShelfPage) -> AudioPluginInspection {
-        audioResults[itemURL(item, on: page)] ?? .initial(for: item)
-    }
-
-    public func isCheckingAudio(_ item: InstallerItem, on page: ShelfPage) -> Bool {
-        audioWork[itemURL(item, on: page)] != nil
-    }
-
-    public func checkAudio(_ item: InstallerItem, on page: ShelfPage, includingDiskImage: Bool = false) async {
-        let url = itemURL(item, on: page)
-        guard !Task.isCancelled, !item.isDiskImage || includingDiskImage else { return }
-        let items = page == .archive ? snapshot?.archived : snapshot?.downloads
-        guard let current = items?.first(where: { $0.id == item.id }), current.identity == item.identity,
-              current.modified == item.modified, current.bytes == item.bytes else { return }
-        if let running = audioWork[url] {
-            _ = await running.value
-            return
-        }
-        guard audioResults[url] == nil || includingDiskImage else { return }
-        let generation = audioGeneration
-        let inspector = audioInspector
-        let task = Task { await inspector.inspect(item, at: url, includingDiskImage: includingDiskImage) }
-        audioWork[url] = task
-        let result = await task.value
-        guard generation == audioGeneration else { return }
-        audioResults[url] = result
-        audioWork[url] = nil
-    }
-
     public func reveal(_ item: InstallerItem, on page: ShelfPage) {
         NSWorkspace.shared.activateFileViewerSelecting([itemURL(item, on: page)])
     }
@@ -267,12 +234,6 @@ public final class ShelfModel: ObservableObject {
 
     @discardableResult
     public func readSnapshot() async -> Bool {
-        defer {
-            for task in audioWork.values { task.cancel() }
-            audioWork.removeAll()
-            audioResults.removeAll()
-            audioGeneration += 1
-        }
         do {
             let updated = try await store.snapshot()
             let identities = Dictionary(uniqueKeysWithValues: updated.downloads.map { ($0.id, $0.identity) })

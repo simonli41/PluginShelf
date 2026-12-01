@@ -3,7 +3,7 @@ import InstallerShelfCore
 import InstallerShelfWorkflow
 import SwiftUI
 import Testing
-import InstallerShelfUI
+@testable import InstallerShelf
 
 @MainActor @Test func visibleChecksAndReviewDriveTheArchiveAction() async throws {
     let fixture = try ShelfFixture()
@@ -147,7 +147,7 @@ private func waitForWork(_ model: ShelfModel) async throws {
 private func render(_ model: ShelfModel, _ defaults: UserDefaults, _ output: URL, dark: Bool = false,
                     size: CGSize = CGSize(width: 1280, height: 760)) async throws {
     _ = NSApplication.shared
-    let host = NSHostingView(rootView: InstallerShelfWorkspace()
+    let host = NSHostingView(rootView: MainView(appearance: .constant(dark ? .dark : .light))
         .environmentObject(model)
         .defaultAppStorage(defaults)
         .environment(\.controlActiveState, .key)
