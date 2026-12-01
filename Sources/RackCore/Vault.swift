@@ -148,8 +148,9 @@ public struct Vault: Sendable {
             try save(batch)
             for i in batch.entries.indices {
                 let entry = batch.entries[i], src = URL(fileURLWithPath: entry.original), dest = payload(batch.id, entry)
-                progress(entry.original)
                 do {
+                    try Task.checkCancellation()
+                    progress(entry.original)
                     try Task.checkCancellation()
                     try plainAncestors(src)
                     guard try Identity.read(src.path) == entry.identity else { throw ShelfError("预览后文件发生变化，请重新扫描") }
@@ -168,6 +169,13 @@ public struct Vault: Sendable {
                     try move(src, dest, finder: finder && !entry.identity.isLink)
                     guard try Identity.read(dest.path).sameObject(entry.identity) else { throw ShelfError("移动结果需人工核对") }
                     batch.entries[i].state = .stored
+                } catch is CancellationError where Task.isCancelled {
+                    for remaining in i..<batch.entries.endIndex {
+                        batch.entries[remaining].state = .failed
+                        batch.entries[remaining].note = "已取消此项目的移动"
+                    }
+                    try save(batch)
+                    break
                 } catch {
                     batch.entries[i].state = .failed; batch.entries[i].note = error.localizedDescription
                 }

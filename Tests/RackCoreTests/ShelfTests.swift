@@ -62,6 +62,33 @@ private final class Fixture {
     #expect(try vault.history().first?.entries.first?.state == .restored)
 }
 
+@Test func stoppingStagingLeavesTheRemainingItemsInPlace() async throws {
+    let f = try Fixture(), vault = Vault(f.layout)
+    let paths = try (1...64).map { try f.plugin("Batch \($0).vst3").path }
+    let candidates = try paths.map { try Candidate($0) }
+    let nextPath = paths[1]
+    let (batch, progress) = try await Task.detached {
+        var progress: [String] = []
+        let batch = try vault.stage(candidates, progress: { path in
+            progress.append(path)
+            if path == nextPath { withUnsafeCurrentTask { $0?.cancel() } }
+        })
+        return (batch, progress)
+    }.value
+
+    #expect(progress.count == 2)
+    #expect(progress.prefix(2).elementsEqual(paths.prefix(2)))
+    let first = try #require(batch.entries.first)
+    #expect(first.state == .stored)
+    #expect(batch.entries.dropFirst().allSatisfy { $0.state == .failed && !$0.note.isEmpty })
+    #expect(try vault.history().first?.entries.map(\.state) == batch.entries.map(\.state))
+    #expect(Set(scan(f.layout).plugins.map(\.path)) == Set(paths.dropFirst()))
+
+    let restored = try vault.finish(batch.id, entries: [first.id], trash: false)
+    #expect(restored.entries.first?.state == .restored)
+    #expect(Set(scan(f.layout).plugins.map(\.path)) == Set(paths))
+}
+
 @Test func crashBetweenMoveAndJournalUpdate() throws {
     let f = try Fixture(), p = try f.plugin(), v = Vault(f.layout)
     var batch = try v.stage([Candidate(p.path)])
