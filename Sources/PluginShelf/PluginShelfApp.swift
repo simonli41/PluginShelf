@@ -56,6 +56,7 @@ struct PluginShelfApp: App {
                 }
                 Button("安装本地插件…") { model.install() }.keyboardShortcut("o").disabled(model.busy != nil)
                 Button("导出插件清单…") { model.export() }.keyboardShortcut("e", modifiers: [.command, .shift])
+                    .disabled(!model.canExportSnapshot)
             }
         }
     }

@@ -66,7 +66,14 @@ private func settle(_ model: Model) async throws {
         }
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: bundle.appendingPathComponent("Info.plist"))
     }
-    model.start(); try await settle(model)
+    let baselineURL = layout.store.appendingPathComponent("baseline.json")
+    #expect(!model.canExportSnapshot && !model.canRecordSnapshot)
+    model.record()
+    #expect(!FileManager.default.fileExists(atPath: baselineURL.path))
+    model.start()
+    #expect(!model.canExportSnapshot && !model.canRecordSnapshot)
+    try await settle(model)
+    #expect(model.canExportSnapshot && model.canRecordSnapshot)
     #expect(model.visible.count == 8)
     model.query = "vendor:\"Desk Audio\" type:fx"
     #expect(model.visible.count == 2)
@@ -84,7 +91,39 @@ private func settle(_ model: Model) async throws {
     if previews != nil || environment["PLUGIN_SHELF_SCREENSHOT"] != nil {
         try await renderLibraryPreviews(from: model, defaults: defaults, directory: previews, legacyPath: environment["PLUGIN_SHELF_SCREENSHOT"])
     }
-    model.record(); model.query = "Copper"; model.format = .vst3
+    model.record()
+    let baselineData = try Data(contentsOf: baselineURL)
+    model.refresh()
+    #expect(!model.canExportSnapshot && !model.canRecordSnapshot)
+    model.record()
+    #expect(try Data(contentsOf: baselineURL) == baselineData)
+    try await settle(model)
+    #expect(model.canExportSnapshot && model.canRecordSnapshot)
+
+    let auRoot = layout.root(.au, user: true)
+    let savedAUs = auRoot.deletingLastPathComponent().appendingPathComponent("Components Backup")
+    try FileManager.default.moveItem(at: auRoot, to: savedAUs)
+    try Data().write(to: auRoot)
+    model.refresh()
+    try await settle(model)
+    #expect(!model.inventory.warnings.isEmpty)
+    #expect(!model.inventory.plugins.contains { $0.format == .au })
+    #expect(model.canExportSnapshot && !model.canRecordSnapshot)
+    #expect(model.differences.isEmpty)
+    model.record()
+    #expect(try Data(contentsOf: baselineURL) == baselineData)
+    if let previews {
+        try await render(SnapshotView().environmentObject(model), defaults: defaults,
+                         in: previews.appendingPathComponent("snapshot-warning.png"))
+    }
+    try FileManager.default.removeItem(at: auRoot)
+    try FileManager.default.moveItem(at: savedAUs, to: auRoot)
+    model.refresh()
+    try await settle(model)
+    #expect(model.canExportSnapshot && model.canRecordSnapshot)
+    #expect(model.inventory.plugins.count == 8 && model.differences.isEmpty)
+
+    model.query = "Copper"; model.format = .vst3
     let plugin = try #require(model.visible.first)
     model.selected = [plugin.path]
     model.protect([plugin.path], add: true); model.previewLibrary()

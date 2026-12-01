@@ -86,7 +86,12 @@ final class Model: ObservableObject {
     }
     var visible: [Plugin] { visibleCatalog.map(\.plugin) }
     var chosen: [Plugin] { visible.filter { selected.contains($0.path) } }
-    var differences: [Snapshot.Change] { baseline.map { Snapshot(inventory.plugins).changeEntries(from: $0) } ?? [] }
+    var canExportSnapshot: Bool { inventoryReady && busy == nil }
+    var canRecordSnapshot: Bool { canExportSnapshot && inventory.warnings.isEmpty }
+    var differences: [Snapshot.Change] {
+        guard canRecordSnapshot, let baseline else { return [] }
+        return Snapshot(inventory.plugins).changeEntries(from: baseline)
+    }
     func displayPath(_ path: String) -> String {
         let userLibrary = layout.libraries[0].path
         return path.hasPrefix(userLibrary + "/") ? "~/Library" + path.dropFirst(userLibrary.count) : path
@@ -247,7 +252,7 @@ final class Model: ObservableObject {
         busy = nil; refresh()
     }
     func record() {
-        guard inventoryReady else { return }
+        guard canRecordSnapshot else { return }
         let snap = Snapshot(inventory.plugins)
         do {
             try FileManager.default.createDirectory(at: layout.store, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -256,12 +261,15 @@ final class Model: ObservableObject {
         } catch { message = error.localizedDescription }
     }
     func export() {
+        guard canExportSnapshot else { return }
+        let snapshot = Snapshot(inventory.plugins)
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = "PluginShelf-inventory.json"
+        if !inventory.warnings.isEmpty { panel.message = "部分插件目录无法读取，文件只包含本次找到的插件。" }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]; encoder.dateEncodingStrategy = .iso8601
-            try encoder.encode(Snapshot(inventory.plugins)).write(to: url, options: .atomic)
+            try encoder.encode(snapshot).write(to: url, options: .atomic)
         } catch { message = error.localizedDescription }
     }
     func reveal(_ paths: [String]) { NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) }) }

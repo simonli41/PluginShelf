@@ -6,9 +6,9 @@ jobs:
   package:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: scripts/build-app.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: PluginShelf-universal
           path: dist/PluginShelf-universal.zip
@@ -24,7 +24,7 @@ jobs:
             major: '27'
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Verify actual host and print toolchain
         run: |
           sw_vers
@@ -32,8 +32,10 @@ jobs:
           xcrun --show-sdk-version
           test "$(sw_vers -productVersion | cut -d. -f1)" = "${{ matrix.major }}"
       - run: swift test --disable-xctest
+      - name: Test InstallerShelf package
+        run: swift test --package-path InstallerShelf --disable-xctest
       - run: swift build -c release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: PluginShelf-universal
           path: dist
@@ -53,7 +55,7 @@ jobs:
           printf '%s\n' "$build_info"
           printf '%s\n' "$build_info" | awk '$1 == "sdk" && $2 ~ /^27[.]/ { ok = 1 } END { exit !ok }'
           "$app/Contents/MacOS/PluginShelf" --check
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: matrix.major == '27'
         with:
           name: PluginShelf-macOS27-SDK-arm64

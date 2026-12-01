@@ -254,9 +254,12 @@ struct SnapshotView: View {
                 Button(m.baseline == nil ? "记录当前清单" : "更新基准…", systemImage: "camera") {
                     if m.baseline == nil { m.record() }
                     else { replace = true }
-                }.buttonStyle(ShelfButtonStyle(.filled))
+                }
+                .buttonStyle(ShelfButtonStyle(.filled))
+                .disabled(!m.canRecordSnapshot)
                 Button("导出当前清单…", systemImage: "square.and.arrow.up") { m.export() }
                     .buttonStyle(ShelfButtonStyle(.tonal))
+                    .disabled(!m.canExportSnapshot)
                 Spacer(minLength: 0)
                 if let base = m.baseline {
                     Text("基准 · " + base.date.formatted(date: .abbreviated, time: .shortened))
@@ -264,7 +267,15 @@ struct SnapshotView: View {
                         .lineLimit(1).help(base.date.formatted())
                 }
             }
-            if m.baseline == nil {
+            if !m.canExportSnapshot {
+                ProgressView(m.busy ?? "正在扫描插件目录")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .modifier(ShelfCard())
+            } else if !m.canRecordSnapshot {
+                ShelfEmptyState(title: "插件清单扫描不完整", symbol: "exclamationmark.triangle",
+                                description: "请查看扫描提示并刷新插件库，再对比或记录基准。当前扫描结果仍可导出。")
+                    .modifier(ShelfCard())
+            } else if m.baseline == nil {
                 ShelfEmptyState(title: "先记录安装前的清单", symbol: "square.stack.3d.up",
                                 description: "安装完成后按 ⌘R 刷新，即可查看变化。")
                     .modifier(ShelfCard())
@@ -279,6 +290,7 @@ struct SnapshotView: View {
         }
         .confirmationDialog("用当前扫描覆盖旧基准？", isPresented: $replace) {
             Button("更新基准") { m.record() }
+                .disabled(!m.canRecordSnapshot)
         }
     }
 
