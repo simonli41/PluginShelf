@@ -1,18 +1,16 @@
 # PluginShelf · macOS 音频插件管理器
 
-PluginShelf 在同一个窗口管理已安装的音频插件和下载的安装包。可以按格式停用或恢复插件、检查系统收据、对比清单，也可以将下载中的安装文件按批归档，再恢复到原处。
+PluginShelf 帮你回答三个问题：这台 Mac 装了哪些插件？这个安装包装了哪些文件？今天试装的东西，明天怎样撤回？它提供简体中文原生界面，可以按格式批量停用插件、查看 Installer 收据，也可以把暂存的旧版本恢复到原路径。
 
-## 0.5.0 · Liquid Glass
+**最低部署版本为 macOS 15.0。** 0.4.7 在 macOS 15.5、Apple Silicon 上构建并验证。此前 GitHub Actions 曾在 macOS 15.8.2 和 27.0.1 上验证旧版通用 App。 [历史运行记录](https://github.com/simonli41/PluginShelf/actions/runs/46352454508)
 
-导航、标题栏、工具栏和红绿灯使用系统组件。搜索、格式切换与主操作采用原生液态玻璃，波形随页面切换而变化。默认跟随系统，可选浅色或深色。macOS 15 使用兼容材质。0.5.0 已用 Xcode 27.2 和 macOS 27.2 SDK 构建，同一通用包在 macOS 27.0.1 和 15.8.2 通过运行验证，最低部署版本为 15.0。 [构建与验收](https://github.com/simonli41/PluginShelf/actions/runs/46585145330) · [维护记录](docs/liquid-glass/maintenance.md)
+![PluginShelf 的 Material 3 Expressive 插件库，显示连接式格式筛选、表格和停靠详情](docs/plugin-library.png)
 
-![macOS 27 系统窗口中的插件库、格式筛选和详情，数据为合成样本](docs/liquid-glass/library.jpg)
+图中是用虚构插件生成的实际应用界面。
 
-侧栏的「安装包」包含待整理、已归档与整理记录。勾选后点「归档」移动到 `~/Downloads/安装包归档`。从独立版 InstallerShelf 升级可以继续使用原有批次、保留项和单项恢复。 [使用与设计说明](docs/liquid-glass/specification.md) · [实施计划](docs/liquid-glass/plan.md)
+## 0.4.7 Material 3 Expressive 本机预览
 
-## 0.4.x 版本记录
-
-此前版本采用 Material 3 Expressive。旧版设计与截图保存在[历史设计文档](docs/material-design.md)。
+插件库、安装收据、恢复区、清单对比和应用内弹窗使用统一的字级和组件。浅色用冰青与琥珀，深色用墨蓝与暖橙。插件详情默认停靠在列表右侧，通过详情按钮显示或隐藏。按 **⌘F** 从任一页面回到插件搜索。 [设计研究和规格](docs/material-design.md)
 
 0.4.1 修正了侧栏高亮叠层。选中背景和焦点由 macOS 绘制，图标随选中状态调整对比。
 
@@ -36,8 +34,7 @@ PluginShelf 在同一个窗口管理已安装的音频插件和下载的安装�
 4. **只想停用某个格式**时，在「插件库」选择格式并选中目标，点「预览停用…」。核对路径、数量与估算大小，然后点「移入恢复区」。
 5. **想卸载安装包的关联文件**时，去「安装收据」查找包标识。选中收据，检查预设、偏好、独立程序和文件明细，勾选确实要处理的项目。实际移动前会再次核对归属。
 6. 想直接卸载时，预览底部可切换「卸载到废纸篓」，再点「确认卸载到废纸篓」。程序只把本批成功暂存的项目交给 Finder。
-7. 进入「安装包」可预览下载中的候选项、保留特定文件、查看压缩包识别依据或按批归档与撤销。
-8. 恢复区按操作批次排列。选中项目后可「恢复原位」。确认项目和旧工程都不再需要它时，才用「移至废纸篓」。清空由 Finder 管理。
+7. 恢复区按操作批次排列。选中项目后可「恢复原位」。确认项目和旧工程都不再需要它时，才用「移至废纸篓」。清空由 Finder 管理。
 
 ### 一个常见的实际操作
 
@@ -169,15 +166,13 @@ PluginShelf 在同一个窗口管理已安装的音频插件和下载的安装�
 
 ## 从源码构建
 
-0.5.0 正式包使用完整 Xcode 27.2 和 macOS 27.2 SDK。Xcode 提供 SwiftUI 的 State 宏插件。本机的 macOS 15.5 兼容包使用 Command Line Tools 16.4。工程使用 Swift Package Manager 和系统的 `lipo`、`iconutil`、`codesign`、`ditto`。请在仓库根目录运行命令。
+需要 macOS、支持 Swift Testing 的 Swift 工具链（本地使用 Swift 6.1.2），以及 macOS 15 或更新的 SDK。可以使用 Xcode，也可以使用含相应 SDK 的 Command Line Tools。工程使用 Swift Package Manager，构建脚本还使用系统的 `lipo`、`iconutil`、`codesign` 和 `ditto`。请在仓库根目录运行命令。
 
 ```sh
-export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
 swift --version
 xcrun --show-sdk-version
 swift test --disable-xctest
-swift test --package-path InstallerShelf --disable-xctest
-REQUIRED_SDK_VERSION=27.2 scripts/build-app.sh
+./scripts/build-app.sh
 open dist/PluginShelf.app
 ```
 
@@ -187,8 +182,6 @@ open dist/PluginShelf.app
 dist/PluginShelf.app
 dist/PluginShelf-universal.zip
 ```
-
-若 Xcode 安装名为 Xcode.app，将命令中的开发目录改为 /Applications/Xcode.app/Contents/Developer。在旧系统构建本地兼容包可以运行 `DIST_DIR=dist/compatibility scripts/build-app.sh`。脚本会检查每个 Mach-O 切片的链接 SDK 和最低部署版本。
 
 调试界面可运行 `swift run PluginShelf`。测试 Finder 自动化、签名或系统启动行为时，应当打开打包后的 App。
 
@@ -205,7 +198,7 @@ shasum -a 256 dist/PluginShelf-universal.zip
 
 最后一条命令只扫描，输出系统版本、插件数、警告数和实际警告，不打开窗口。两个切片的最低部署版本应为 15.0。签名校验检查包完整性，面向互联网分发时还要区分签名身份与 Apple 公证状态。
 
-## 0.4.x 的 macOS 15 / 27 验证记录
+## macOS 15 / 27 验证记录
 
 | 环境 | 已核验内容 | 验证边界 |
 | --- | --- | --- |
@@ -216,7 +209,7 @@ shasum -a 256 dist/PluginShelf-universal.zip
 
 Apple 已发布 macOS 27 Golden Gate SDK 及系统变更说明。兼容性记录应同时注明构建 SDK、最低部署目标和实际运行的系统版本。[Apple macOS 27 Release Notes](https://developer.apple.com/documentation/macos-release-notes/macos-27-release-notes)
 
-0.5.0 的 CI 在 `xcode-27` 机器上显式选择 Xcode 27.2，运行两个包的测试、生成界面样图，再打包通用 App。两台运行器解压相同 ZIP，校验签名并用 `--check-window` 检查实际窗口、工具栏和三个原生控制按钮。 [macOS 兼容性工作流](.github/workflows/macos.yml) · [0.5.0 验收结果](docs/liquid-glass/maintenance.md)
+构建任务在 macOS 15 打包并上传 ZIP，两个验证任务各自解出同一份 ZIP，核验签名并运行只读扫描。27 作业使用 `xcode-27` 标签，会断言实际系统版本，再使用 Apple SDK 生成 arm64 App，检查 Mach-O 记录的 SDK 版本。应用的侧栏、窗口工具栏和系统菜单使用原生组件。 [macOS 兼容性工作流](.github/workflows/macos.yml) · [Apple Liquid Glass 指南](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)
 
 ### 测试复现
 
@@ -260,7 +253,6 @@ PLUGIN_SHELF_SCREENSHOT="$PWD/docs/plugin-library.png" \
 | --- | --- |
 | [Package.swift](Package.swift) | 平台版本、应用、核心库和测试目标 |
 | [Sources/PluginShelf](Sources/PluginShelf) | SwiftUI 原生窗口、中文界面、筛选、多选、任务状态和异步交互 |
-| [InstallerShelf/Sources](InstallerShelf/Sources) | 下载扫描、原包归档、日志和共享状态模型，以及原独立 App 入口 |
 | [Sources/RackCore/Library.swift](Sources/RackCore/Library.swift) | 格式、路径边界、目录扫描、基本元数据、快照比较和本地安装 |
 | [Sources/RackCore/Receipts.swift](Sources/RackCore/Receipts.swift) | 收据发现、路径组合、可选项和默认保留规则 |
 | [Sources/RackCore/ReceiptRemoval.swift](Sources/RackCore/ReceiptRemoval.swift) | 移除收据前的剩余文件及恢复区核查、独立管理员请求 |

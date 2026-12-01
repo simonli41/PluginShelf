@@ -70,6 +70,7 @@ struct ReceiptView: View {
                         }
                     }
                     .padding(.vertical, 4)
+                    .modifier(ShelfRowSelection(selected: selected))
                     .tag(receipt.id)
                     .contextMenu { Button("忽略这张收据") { m.ignore(receipt.id, value: true) } }
                 }
@@ -222,6 +223,7 @@ struct HistoryView: View {
             }
         }
         .padding(.vertical, 5)
+        .modifier(ShelfRowSelection(selected: selected))
     }
 
     private func status(_ state: Entry.State) -> (symbol: String, fill: Color, ink: Color) {

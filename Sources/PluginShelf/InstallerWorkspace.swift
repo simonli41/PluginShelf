@@ -123,13 +123,16 @@ struct InstallerWorkspace: View {
             TableColumn("名称") { item in
                 HStack(spacing: 8) {
                     ShelfSymbol(name: item.symbol, fill: colors.primaryContainer, ink: colors.onPrimaryContainer, size: 25)
-                    Text(item.name).lineLimit(1).truncationMode(.middle).help(item.name)
-                }.padding(.vertical, 3)
+                    Text(item.name).shelfType(.control).lineLimit(1).truncationMode(.middle).help(item.name)
+                }
+                .padding(.vertical, 3)
+                .modifier(ShelfRowSelection(selected: item.id == model.selectedItemID))
             }.width(min: 104, ideal: 260)
-            TableColumn("格式") { item in Text(item.format).shelfType(.label) }.width(min: 44, ideal: 56)
+            TableColumn("格式") { item in rowValue(item.format, for: item) }.width(min: 44, ideal: 56)
             if wide {
-                TableColumn("大小") { item in Text(item.displaySize).monospacedDigit() }.width(min: 62, ideal: 77)
-                TableColumn("修改日期") { item in Text(item.modified, format: .dateTime.month().day()) }.width(min: 64, ideal: 78)
+                TableColumn("大小") { item in rowValue(item.displaySize, for: item) }.width(min: 62, ideal: 77)
+                TableColumn("修改日期") { item in rowValue(item.modified.formatted(.dateTime.month().day()), for: item) }
+                    .width(min: 64, ideal: 78)
             }
         }
         .tableStyle(.inset).alternatingRowBackgrounds(.disabled).scrollContentBackground(.hidden)
@@ -145,6 +148,11 @@ struct InstallerWorkspace: View {
         } primaryAction: { selection in
             if let item = items.first(where: { selection.contains($0.id) }) { model.reveal(item, on: model.page) }
         }
+    }
+
+    private func rowValue(_ value: String, for item: InstallerItem) -> some View {
+        Text(value).shelfType(.label).monospacedDigit()
+            .foregroundStyle(colors.rowInk(selected: item.id == model.selectedItemID, secondary: true))
     }
 
     private var fileEmptyState: some View {
@@ -236,8 +244,11 @@ struct InstallerWorkspace: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(batch.date.formatted(date: .abbreviated, time: .shortened)).shelfType(.control)
                     Text("\(batch.entries.count) 项 · 已恢复 \(batch.entries.filter(\.isRestored).count) 项")
-                        .shelfType(.supporting).foregroundStyle(.secondary)
-                }.padding(.vertical, 4).tag(batch.id)
+                        .shelfType(.supporting).foregroundStyle(colors.rowInk(selected: model.selectedBatchID == batch.id, secondary: true))
+                }
+                .padding(.vertical, 4)
+                .modifier(ShelfRowSelection(selected: model.selectedBatchID == batch.id))
+                .tag(batch.id)
             }
             .overlay { if batches.isEmpty { ShelfEmptyState(title: "暂无整理记录", symbol: "clock.arrow.circlepath") } }
             .shelfList()

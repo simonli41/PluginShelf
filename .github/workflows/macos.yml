@@ -1,37 +1,17 @@
-name: macOS release and compatibility
+name: macOS compatibility
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
-
 jobs:
   package:
-    runs-on: xcode-27
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      REQUIRED_SDK_VERSION: '27.2'
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Confirm the selected Apple toolchain
-        run: |
-          sw_vers
-          xcodebuild -version
-          swift --version
-          test "$(sw_vers -productVersion | cut -d. -f1)" = 27
-          test "$(xcrun --sdk macosx --show-sdk-version)" = "$REQUIRED_SDK_VERSION"
-      - name: Test plugin and installer workflows and render sample windows
-        run: |
-          mkdir -p dist/previews
-          PLUGIN_SHELF_PREVIEW_DIRECTORY="$PWD/dist/previews" swift test --disable-xctest --no-parallel
-          swift test --package-path InstallerShelf --disable-xctest
       - run: scripts/build-app.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: PluginShelf-macOS27.2-universal
+          name: PluginShelf-universal
           path: dist/PluginShelf-universal.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: PluginShelf-macOS27-previews
-          path: dist/previews/*.png
   verify:
     needs: package
     strategy:
@@ -44,19 +24,37 @@ jobs:
             major: '27'
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: PluginShelf-macOS27.2-universal
-          path: dist
-      - name: Run the same signed package on both systems
+      - uses: actions/checkout@v4
+      - name: Verify actual host and print toolchain
         run: |
           sw_vers
+          swift --version
+          xcrun --show-sdk-version
           test "$(sw_vers -productVersion | cut -d. -f1)" = "${{ matrix.major }}"
+      - run: swift test --disable-xctest
+      - run: swift build -c release
+      - uses: actions/download-artifact@v4
+        with:
+          name: PluginShelf-universal
+          path: dist
+      - name: Run the same packaged binary on both systems
+        run: |
           ditto -x -k dist/PluginShelf-universal.zip "$RUNNER_TEMP/shelf"
           app="$RUNNER_TEMP/shelf/PluginShelf.app"
           codesign --verify --strict --all-architectures "$app"
-          for arch in arm64 x86_64; do
-            xcrun vtool -arch "$arch" -show-build "$app/Contents/MacOS/PluginShelf"
-          done
           "$app/Contents/MacOS/PluginShelf" --check
-          "$app/Contents/MacOS/PluginShelf" --check-window
+      - name: Build a packaged app with the macOS 27 SDK
+        if: matrix.major == '27'
+        run: |
+          test "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" = "27"
+          BUILD_ARCHS=arm64 DIST_DIR=dist/sdk27 scripts/build-app.sh
+          app=dist/sdk27/PluginShelf.app
+          build_info="$(xcrun vtool -show-build "$app/Contents/MacOS/PluginShelf")"
+          printf '%s\n' "$build_info"
+          printf '%s\n' "$build_info" | awk '$1 == "sdk" && $2 ~ /^27[.]/ { ok = 1 } END { exit !ok }'
+          "$app/Contents/MacOS/PluginShelf" --check
+      - uses: actions/upload-artifact@v4
+        if: matrix.major == '27'
+        with:
+          name: PluginShelf-macOS27-SDK-arm64
+          path: dist/sdk27/PluginShelf-arm64.zip

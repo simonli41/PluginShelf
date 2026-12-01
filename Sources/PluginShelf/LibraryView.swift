@@ -236,6 +236,7 @@ struct LibraryView: View {
                 }
                 .padding(.vertical, 2)
                 .help(item.plugin.name)
+                .modifier(ShelfRowSelection(selected: selected))
             }.width(min: 130, ideal: compact ? 148 : 210)
             TableColumn(Text("厂商").shelfType(.label)) { item in
                 Text(item.vendor).shelfType(.body).lineLimit(1)

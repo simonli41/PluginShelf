@@ -13,40 +13,48 @@ struct ShelfColors {
                      blue: Double(rgb & 255) / 255)
     }
 
-    var surface: Color { tone(0xF4F5FB, 0x171923) }
-    var panel: Color { tone(0xFFFFFF, 0x282A38) }
-    var container: Color { tone(0xE7EAF4, 0x292D40) }
-    var containerHigh: Color { tone(0xDCE1EF, 0x353A50) }
-    var ink: Color { tone(0x20243A, 0xF2F3FA) }
-    var muted: Color { contrast ? ink : tone(0x50576D, 0xBAC2D6) }
-    var outline: Color { tone(0x6A728A, 0xB1B9D1) }
-    var divider: Color { contrast ? outline : ink.opacity(dark ? 0.17 : 0.13) }
+    var surface: Color { tone(0xEEF6F5, 0x111B25) }
+    var panel: Color { tone(0xFFFCF6, 0x1A2933) }
+    var container: Color { tone(0xDDF0F1, 0x213640) }
+    var containerHigh: Color { tone(0xD3E9EC, 0x293F4B) }
+    var ink: Color { tone(0x152D35, 0xF5F1E9) }
+    var muted: Color {
+        contrast ? tone(0x233F46, 0xE0F1F3) : tone(0x3C565E, 0xC2D6DA)
+    }
+    var outline: Color { tone(0x59777F, 0xA3BCC2) }
+    var divider: Color { contrast ? outline : tone(0xADC6CA, 0x4F6C77) }
     var controlOutline: Color { showBorders ? outline : divider }
     var controlBorderWidth: CGFloat { showBorders ? ShelfMetrics.accessibleBorderWidth : ShelfMetrics.borderWidth }
-    var rim: LinearGradient {
-        LinearGradient(colors: [.white.opacity(dark ? 0.27 : 0.94), .white.opacity(0.13),
-                                ink.opacity(dark ? 0.13 : 0.17)], startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
 
-    var primary: Color { tone(0x4645AA, 0xBCB8FF) }
-    var onPrimary: Color { tone(0xFFFFFF, 0x272453) }
-    var primaryContainer: Color { tone(0xE4E1FF, 0x3A365B) }
-    var onPrimaryContainer: Color { tone(0x40388B, 0xDDD9FF) }
-    var secondaryContainer: Color { tone(0xD7EBF9, 0x253D50) }
-    var onSecondaryContainer: Color { tone(0x295375, 0xC5E8FF) }
-    var tertiaryContainer: Color { tone(0xD8F0E5, 0x26443C) }
-    var onTertiaryContainer: Color { tone(0x245D45, 0xC9F2E6) }
-    var roseContainer: Color { tone(0xF2E1EF, 0x4B3248) }
-    var onRoseContainer: Color { tone(0x713D66, 0xF3D7ED) }
-    var error: Color { tone(0xA02D46, 0xFFB6C1) }
-    var onError: Color { tone(0xFFFFFF, 0x4D1224) }
-    var errorContainer: Color { tone(0xFAE1E4, 0x512C39) }
-    var onErrorContainer: Color { tone(0x7C2A3C, 0xFFD5DD) }
-    var wash: Color { tone(0xCEE5F4, 0x273C4D) }
-    var violet: Color { tone(0x8F8AD9, 0x8782CB) }
+    // The light palette uses cyan for action, and the dark palette uses amber.
+    var primary: Color { tone(0x006477, 0xFFBE70) }
+    var onPrimary: Color { tone(0xFFFFFF, 0x402400) }
+    var primaryContainer: Color { tone(0xA9E5EE, 0x55351D) }
+    var onPrimaryContainer: Color { tone(0x073841, 0xFFE1B6) }
+    var secondaryContainer: Color { tone(0xFFE2AC, 0x184854) }
+    var onSecondaryContainer: Color { tone(0x593300, 0xC4F4FA) }
+    var tertiaryContainer: Color { tone(0xDCEECE, 0x2C4537) }
+    var onTertiaryContainer: Color { tone(0x2C4924, 0xD2EBC2) }
+    var roseContainer: Color { tone(0xF1D6E8, 0x4B3049) }
+    var onRoseContainer: Color { tone(0x57334C, 0xF7D0E8) }
+    var sidebarSelection: Color { dark ? primaryContainer : secondaryContainer }
+    var onSidebarSelection: Color { dark ? onPrimaryContainer : onSecondaryContainer }
+    var rowSelection: Color { tone(0xCCE9DC, 0x214D43) }
+    var onRowSelection: Color { tone(0x163B36, 0xDDF6EB) }
+    var error: Color { tone(0x992E46, 0xFFAFBE) }
+    var onError: Color { tone(0xFFFFFF, 0x560B29) }
+    var errorContainer: Color { tone(0xFFE3E7, 0x552A3B) }
+    var onErrorContainer: Color { tone(0x78273E, 0xFFD7E0) }
 
-    func rowInk(selected: Bool, secondary: Bool = false) -> HierarchicalShapeStyle {
-        selected || !secondary ? .primary : .secondary
+    var brandBacking: Color { tone(0x174759, 0x0D2834) }
+    var brandMetal: Color { tone(0xE6E9E4, 0xCAD5D5) }
+    var brandScreen: Color { tone(0x162A31, 0x13252C) }
+    var brandPulse: Color { tone(0xFDAA00, 0xFFC064) }
+    var brandDial: Color { tone(0x08798D, 0x08798D) }
+
+    func rowInk(selected: Bool, secondary: Bool = false) -> Color {
+        if selected { return onRowSelection }
+        return secondary ? muted : ink
     }
 
     func kind(_ kind: PluginKind) -> (fill: Color, ink: Color, symbol: String) {
@@ -68,7 +76,8 @@ extension EnvironmentValues {
     var shelfColors: ShelfColors {
         let highContrast = colorSchemeContrast == .increased
         var showBorders = highContrast
-        #if compiler(>=6.4) && canImport(SwiftUI, _version: 8.0)
+        // The packaged build enables this with a suitable Apple SDK.
+        #if SHELF_MACOS27_SDK
         if #available(macOS 27, *) { showBorders = showBorders || accessibilityShowBorders }
         #endif
         return ShelfColors(dark: colorScheme == .dark, contrast: highContrast, showBorders: showBorders)
@@ -76,15 +85,15 @@ extension EnvironmentValues {
 }
 
 enum ShelfMetrics {
-    static let margin: CGFloat = 20
-    static let gap: CGFloat = 10
-    static let cardRadius: CGFloat = 18
+    static let margin: CGFloat = 24
+    static let gap: CGFloat = 12
+    static let cardRadius: CGFloat = 22
     static let insetRadius: CGFloat = 14
-    static let inputHeight: CGFloat = 38
+    static let inputHeight: CGFloat = 42
     static let actionHeight: CGFloat = 38
-    static let compactHeight: CGFloat = 30
+    static let compactHeight: CGFloat = 34
 
-    static let borderWidth: CGFloat = 0.85
+    static let borderWidth: CGFloat = 1.5
     static let accessibleBorderWidth: CGFloat = 1.85
     static let focusedBorderWidth: CGFloat = 2
 }
@@ -103,9 +112,7 @@ struct ShelfRowSecondary: ShapeStyle {
     }
 }
 
-struct ShelfButtonStyle: PrimitiveButtonStyle {
-    @Environment(\.shelfColors) private var colors
-    @Environment(\.accessibilityReduceTransparency) private var solid
+struct ShelfButtonStyle: ButtonStyle {
     enum Emphasis { case filled, tonal, outlined, quiet, destructive }
     let emphasis: Emphasis
     var compact: Bool
@@ -117,36 +124,8 @@ struct ShelfButtonStyle: PrimitiveButtonStyle {
         self.iconOnly = iconOnly
     }
 
-    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-        #if compiler(>=6.2) && canImport(SwiftUI, _version: 7.0)
-        if #available(macOS 26, *), !solid, !colors.showBorders, emphasis != .quiet {
-            let button = Button(configuration)
-                .shelfType(compact ? .label : .control)
-                .buttonBorderShape(.capsule)
-                .controlSize(compact ? .regular : .large)
-            switch emphasis {
-            case .filled, .destructive:
-                button.buttonStyle(.glassProminent).tint(emphasis == .destructive ? colors.error : colors.primary)
-            default:
-                button.buttonStyle(.glass)
-            }
-        } else { fallback(configuration) }
-        #else
-        fallback(configuration)
-        #endif
-    }
-
-    private func fallback(_ configuration: Configuration) -> some View {
-        Button(configuration).buttonStyle(Fallback(emphasis: emphasis, compact: compact, iconOnly: iconOnly))
-    }
-
-    private struct Fallback: ButtonStyle {
-        let emphasis: Emphasis
-        let compact: Bool
-        let iconOnly: Bool
-        func makeBody(configuration: Configuration) -> some View {
-            Face(configuration: configuration, emphasis: emphasis, compact: compact, iconOnly: iconOnly)
-        }
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration, emphasis: emphasis, compact: compact, iconOnly: iconOnly)
     }
 
     private struct Face: View {
@@ -162,21 +141,22 @@ struct ShelfButtonStyle: PrimitiveButtonStyle {
         var body: some View {
             let height = compact ? ShelfMetrics.compactHeight : ShelfMetrics.actionHeight
             let pressed = configuration.isPressed && isEnabled
-            return configuration.label
+            let shape = RoundedRectangle(cornerRadius: pressed && !reduceMotion ? 12 : height / 2, style: .circular)
+            let hasBorder = colors.showBorders || emphasis == .outlined || emphasis == .tonal
+            configuration.label
                 .shelfType(compact ? .label : .control)
-                .foregroundStyle(isEnabled ? foreground : colors.muted)
+                .foregroundStyle(isEnabled ? foreground : colors.muted.opacity(0.64))
                 .lineLimit(1)
-                .padding(.horizontal, iconOnly ? 0 : compact ? 10 : 14)
+                .padding(.horizontal, iconOnly ? 0 : compact ? 11 : 15)
                 .frame(minWidth: height, minHeight: height)
                 .background {
-                    if emphasis == .quiet {
-                        Capsule().fill(colors.primary.opacity(hovered && isEnabled ? 0.10 : 0))
+                    shape.fill(isEnabled ? background : emphasis == .quiet ? .clear : colors.containerHigh)
+                    shape.fill(foreground.opacity(pressed ? 0.16 : (hovered && isEnabled ? 0.09 : 0)))
+                    if isEnabled && hasBorder {
+                        shape.strokeBorder(colors.controlOutline, lineWidth: colors.controlBorderWidth)
                     }
                 }
-                .modifier(ButtonSurface(emphasis: emphasis, enabled: isEnabled))
-                .contentShape(Capsule())
-                .opacity(isEnabled ? 1 : 0.60)
-                .scaleEffect(pressed && !reduceMotion ? 0.965 : 1)
+                .contentShape(shape)
                 .animation(reduceMotion ? nil : ShelfMotion.spatial, value: pressed)
                 .animation(reduceMotion ? nil : ShelfMotion.effects, value: hovered)
                 .onHover { hovered = $0 }
@@ -185,88 +165,87 @@ struct ShelfButtonStyle: PrimitiveButtonStyle {
         private var foreground: Color {
             switch emphasis {
             case .filled: return colors.onPrimary
+            case .tonal: return colors.onSecondaryContainer
             case .destructive: return colors.onError
-            case .tonal, .quiet: return colors.primary
-            case .outlined: return colors.ink
+            case .outlined, .quiet: return colors.primary
             }
         }
-    }
 
-    private struct ButtonSurface: ViewModifier {
-        @Environment(\.shelfColors) private var colors
-        let emphasis: Emphasis
-        let enabled: Bool
-
-        func body(content: Content) -> some View {
+        private var background: Color {
             switch emphasis {
-            case .quiet:
-                content.overlay { if colors.showBorders { Capsule().strokeBorder(colors.outline) } }
-            case .filled, .destructive:
-                let pigment = emphasis == .destructive ? colors.error : colors.primary
-                content.shelfGlass(in: Capsule(), tint: pigment, interactive: enabled)
-            case .tonal, .outlined:
-                content.shelfGlass(in: Capsule(), tint: emphasis == .tonal ? colors.primaryContainer : nil,
-                                   interactive: enabled)
+            case .filled: return colors.primary
+            case .tonal: return colors.secondaryContainer
+            case .outlined: return colors.panel
+            case .quiet: return .clear
+            case .destructive: return colors.error
             }
         }
     }
 }
 
 struct ShelfChoices<Value: Hashable>: View {
-    @Environment(\.shelfColors) private var colors
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var solid
-    @Namespace private var motion
+    @State private var hovered: Int?
     @Binding var selection: Value
     let label: String
     let choices: [(String, Value)]
 
     var body: some View {
-        ShelfGlassGroup {
-            HStack(spacing: 2) {
-                ForEach(choices.indices, id: \.self) { index in
-                    let choice = choices[index]
-                    let selected = selection == choice.1
-                    Button {
-                        withAnimation(reduceMotion ? nil : ShelfMotion.spatial) { selection = choice.1 }
-                    } label: {
-                        Text(choice.0).fixedSize()
-                            .shelfType(.label, weight: selected ? .bold : .regular)
-                            .foregroundStyle(selected ? colors.onPrimaryContainer : colors.muted)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 27)
-                            .background { if selected { selectionSurface } }
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+        HStack(spacing: 3) {
+            ForEach(choices.indices, id: \.self) { index in
+                let choice = choices[index]
+                let selected = choice.1 == selection
+                Button {
+                    selection = choice.1
+                } label: {
+                    Text(choice.0).fixedSize()
                 }
+                .buttonStyle(ShelfChoiceStyle(selected: selected, hovered: hovered == index,
+                                              leading: index == 0, trailing: index == choices.count - 1))
+                .onHover { inside in
+                    if inside { hovered = index }
+                    else if hovered == index { hovered = nil }
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            .padding(3)
         }
-        .background(colors.container.opacity(solid ? 1 : 0.74), in: Capsule())
-        .overlay { if colors.showBorders { Capsule().strokeBorder(colors.outline) } }
+        .animation(reduceMotion ? nil : ShelfMotion.spatial, value: selection)
+        .animation(reduceMotion ? nil : ShelfMotion.effects, value: hovered)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }
 
-    @ViewBuilder private var selectionSurface: some View {
-        #if compiler(>=6.2) && canImport(SwiftUI, _version: 7.0)
-        if #available(macOS 26, *), !solid, !reduceMotion, !colors.contrast {
-            Capsule().fill(.clear)
-                .glassEffect(.regular.tint(colors.primaryContainer).interactive(), in: Capsule())
-                .glassEffectID("selection", in: motion)
-        } else { selectionFallback }
-        #else
-        selectionFallback
-        #endif
-    }
+    private struct ShelfChoiceStyle: ButtonStyle {
+        @Environment(\.shelfColors) private var colors
+        let selected: Bool
+        let hovered: Bool
+        let leading: Bool
+        let trailing: Bool
 
-    @ViewBuilder private var selectionFallback: some View {
-        let face = Capsule().fill(colors.panel)
-            .overlay { Capsule().strokeBorder(colors.controlOutline, lineWidth: colors.controlBorderWidth) }
-        if reduceMotion { face }
-        else { face.matchedGeometryEffect(id: "selection", in: motion) }
+        func makeBody(configuration: Configuration) -> some View {
+            let shape = UnevenRoundedRectangle(topLeadingRadius: selected || leading ? 17 : 6,
+                                               bottomLeadingRadius: selected || leading ? 17 : 6,
+                                               bottomTrailingRadius: selected || trailing ? 17 : 6,
+                                               topTrailingRadius: selected || trailing ? 17 : 6)
+            let ink = selected ? colors.onRowSelection : colors.muted
+            return HStack(spacing: 5) {
+                if selected {
+                    Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
+                        .accessibilityHidden(true)
+                }
+                configuration.label
+            }
+            .shelfType(.label, weight: selected ? .bold : .medium)
+            .foregroundStyle(ink)
+            .padding(.horizontal, 11)
+            .frame(minWidth: ShelfMetrics.compactHeight, minHeight: ShelfMetrics.compactHeight)
+            .background {
+                shape.fill(selected ? colors.rowSelection : colors.container)
+                shape.fill(ink.opacity(configuration.isPressed ? 0.12 : (hovered ? 0.08 : 0)))
+                shape.strokeBorder(colors.controlOutline, lineWidth: colors.controlBorderWidth)
+            }
+            .contentShape(shape)
+        }
     }
 }
 
@@ -288,7 +267,10 @@ struct ShelfMenu<Choices: View>: View {
         .shelfType(.label)
         .padding(.horizontal, 10)
         .frame(height: ShelfMetrics.compactHeight)
-        .shelfGlass(in: shape, tint: active ? colors.roseContainer : nil, interactive: true)
+        .background {
+            shape.fill(active ? colors.roseContainer : colors.container)
+            shape.strokeBorder(colors.controlOutline, lineWidth: colors.controlBorderWidth)
+        }
     }
 }
 
@@ -336,35 +318,25 @@ struct ShelfSearchField: View {
         .padding(.leading, 15)
         .padding(.trailing, 7)
         .frame(height: ShelfMetrics.inputHeight)
-        .shelfGlass(in: shape)
-        .overlay {
-            if editing.wrappedValue {
-                shape.strokeBorder(colors.primary, lineWidth: ShelfMetrics.focusedBorderWidth).allowsHitTesting(false)
-            }
+        .background {
+            shape.fill(colors.containerHigh)
+            shape.strokeBorder(editing.wrappedValue ? colors.primary : colors.controlOutline,
+                               lineWidth: editing.wrappedValue ? ShelfMetrics.focusedBorderWidth : colors.controlBorderWidth)
         }
     }
 }
 
 struct ShelfCard: ViewModifier {
     @Environment(\.shelfColors) private var colors
-    @Environment(\.accessibilityReduceTransparency) private var solid
     var toned = false
     var radius: CGFloat = ShelfMetrics.cardRadius
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let opaque = solid || colors.contrast
-        return content
-            .background((toned ? colors.container : colors.panel).opacity(opaque ? 1 : toned ? 0.57 : 0.78), in: shape)
+        let shape = RoundedRectangle(cornerRadius: radius)
+        content
+            .background(toned ? colors.container : colors.panel, in: shape)
             .clipShape(shape)
-            .overlay {
-                if colors.showBorders {
-                    shape.strokeBorder(colors.outline, lineWidth: colors.controlBorderWidth)
-                } else {
-                    shape.strokeBorder(colors.rim, lineWidth: 1)
-                }
-            }
-            .shadow(color: .black.opacity(colors.dark ? 0.12 : 0.04), radius: 5, y: 2)
+            .overlay { shape.strokeBorder(colors.divider, lineWidth: ShelfMetrics.borderWidth).allowsHitTesting(false) }
     }
 }
 
@@ -405,17 +377,22 @@ struct ShelfSymbol: View {
 }
 
 struct ShelfMark: View {
+    @Environment(\.shelfColors) private var colors
+
     var body: some View {
-        Image(systemName: "waveform")
-            .font(.system(size: 20, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 36, height: 36)
-            .background(LinearGradient(colors: [Color(red: 0.39, green: 0.72, blue: 0.87),
-                                                Color(red: 0.32, green: 0.33, blue: 0.69), .indigo],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: RoundedRectangle(cornerRadius: 11))
-            .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(.white.opacity(0.44), lineWidth: 1) }
-            .accessibilityHidden(true)
+        HStack(spacing: 3) {
+            Image(systemName: "waveform")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(colors.brandPulse)
+                .frame(width: 15, height: 12)
+                .background(colors.brandScreen, in: RoundedRectangle(cornerRadius: 3))
+            Circle().fill(colors.brandDial).frame(width: 5, height: 5)
+        }
+        .frame(width: 29, height: 18)
+        .background(colors.brandMetal, in: RoundedRectangle(cornerRadius: 5))
+        .frame(width: 38, height: 38)
+        .background(colors.brandBacking, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityHidden(true)
     }
 }
 
@@ -465,7 +442,7 @@ struct ShelfSheet<Content: View>: View {
             content()
         }
         .padding(ShelfMetrics.margin)
-        .background { ShelfBackdrop() }
+        .background(colors.surface)
         .shelfType(.body)
         .tint(colors.primary)
     }
