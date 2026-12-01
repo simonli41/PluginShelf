@@ -32,8 +32,6 @@ jobs:
           xcrun --show-sdk-version
           test "$(sw_vers -productVersion | cut -d. -f1)" = "${{ matrix.major }}"
       - run: swift test --disable-xctest
-      - name: Test InstallerShelf package
-        run: swift test --package-path InstallerShelf --disable-xctest
       - run: swift build -c release
       - uses: actions/download-artifact@v7
         with:

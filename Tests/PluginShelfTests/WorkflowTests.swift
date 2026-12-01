@@ -1,7 +1,6 @@
 import AppKit
-import Foundation
-import InstallerShelfCore
 import InstallerShelfWorkflow
+import Foundation
 import SwiftUI
 import Testing
 @testable import RackCore
@@ -184,7 +183,7 @@ private func renderLibraryPreviews(from model: Model, defaults: UserDefaults, di
 }
 
 @MainActor
-private func render<Content: View>(_ content: Content, defaults: UserDefaults, in location: URL, dark: Bool = false,
+func render<Content: View>(_ content: Content, defaults: UserDefaults, in location: URL, dark: Bool = false,
                                   width: CGFloat = 1280, height: CGFloat = 740, installers: ShelfModel? = nil) async throws {
     _ = NSApplication.shared
     let host = NSHostingView(rootView: content.environmentObject(installers ?? ShelfModel()).defaultAppStorage(defaults)
@@ -203,79 +202,4 @@ private func render<Content: View>(_ content: Content, defaults: UserDefaults, i
     host.cacheDisplay(in: host.bounds, to: bitmap)
     let data = try #require(bitmap.representation(using: .png, properties: [:]))
     try data.write(to: location)
-}
-
-@MainActor @Test func installerWorkspaceReadsExistingJournalAndRestoresVisibleSelection() async throws {
-    let fm = FileManager.default
-    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    let downloads = root.appendingPathComponent("Downloads")
-    let locations = ShelfLocations(downloads: downloads, stateDirectory: root.appendingPathComponent("InstallerShelf"))
-    try fm.createDirectory(at: downloads, withIntermediateDirectories: true)
-    defer { try? fm.removeItem(at: root) }
-    for name in ["Aurora Synth.dmg", "Harbor Strings.dmg", "Studio Sounds.iso"] {
-        try Data(name.utf8).write(to: downloads.appendingPathComponent(name))
-    }
-    for (name, kilobytes) in [("Copper Tools.pkg", 768), ("Echo Space.dmg", 1280), ("Orbit Keys.mpkg", 384)] {
-        try Data(repeating: 0, count: kilobytes * 1024).write(to: downloads.appendingPathComponent(name))
-    }
-    try fm.createDirectory(at: downloads.appendingPathComponent("Tape Console.app/Contents"), withIntermediateDirectories: true)
-
-    // Seed a batch and a retained identity through the standalone application's store.
-    let oldStore = ShelfStore(locations: locations)
-    let original = try await oldStore.snapshot()
-    let oldItem = try #require(original.downloads.first { $0.name == "Aurora Synth.dmg" })
-    let kept = try #require(original.downloads.first { $0.name == "Harbor Strings.dmg" })
-    let oldBatch = try #require(try await oldStore.archive([oldItem]).batchID)
-    try await oldStore.setRetained(true, item: kept)
-
-    let installers = ShelfModel(store: ShelfStore(locations: locations))
-    #expect(installers.snapshot == nil)
-    installers.start()
-    try await settleInstaller(installers)
-    #expect(installers.count(in: .kept) == 1 && installers.count(in: .review) == 1)
-    #expect(installers.checkedItems.map(\.name) == ["Copper Tools.pkg", "Echo Space.dmg", "Orbit Keys.mpkg", "Tape Console.app"])
-
-    let previews = ProcessInfo.processInfo.environment["PLUGIN_SHELF_PREVIEW_DIRECTORY"].map { URL(fileURLWithPath: $0) }
-    let suite = "test.PluginShelf.installers." + UUID().uuidString
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let plugins = Model(defaults: defaults)
-    plugins.page = .installers
-    if let previews {
-        installers.selectedItemID = "Copper Tools.pkg"
-        try await render(MainView().environmentObject(plugins), defaults: defaults,
-                         in: previews.appendingPathComponent("installers.png"), installers: installers)
-        try await render(MainView().environmentObject(plugins), defaults: defaults,
-                         in: previews.appendingPathComponent("installers-compact.png"), width: 890, height: 560, installers: installers)
-    }
-
-    installers.query = "Copper"
-    installers.archiveChecked()
-    try await settleInstaller(installers)
-    let newBatch = try #require(installers.notice?.batchID)
-    #expect(installers.snapshot?.archived.count == 2)
-    #expect(fm.fileExists(atPath: downloads.appendingPathComponent("Echo Space.dmg").path))
-    installers.page = .archive
-    let origin = try #require(installers.visibleItems.first(where: { $0.name == oldItem.name })?.origin)
-    #expect(origin.batchID == oldBatch)
-    installers.restore(batchID: origin.batchID, entryID: origin.entryID)
-    try await settleInstaller(installers)
-    #expect(try Data(contentsOf: downloads.appendingPathComponent(oldItem.name)) == Data(oldItem.name.utf8))
-    installers.page = .history
-    installers.selectedBatchID = newBatch
-    if let previews {
-        try await render(MainView().environmentObject(plugins), defaults: defaults,
-                         in: previews.appendingPathComponent("installer-history.png"), dark: true, installers: installers)
-    }
-    installers.restore(batchID: newBatch)
-    try await settleInstaller(installers)
-    #expect(installers.snapshot?.archived.isEmpty == true)
-    #expect(try await oldStore.snapshot().history.allSatisfy { $0.entries.allSatisfy(\.isRestored) })
-}
-
-@MainActor private func settleInstaller(_ model: ShelfModel) async throws {
-    let deadline = Date().addingTimeInterval(10)
-    while model.busy != nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-    try #require(model.busy == nil && model.snapshot != nil)
-    #expect(model.loadError == nil && model.snapshot?.journalWarning == nil && model.notice?.issues.isEmpty != false)
 }

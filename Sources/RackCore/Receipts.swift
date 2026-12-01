@@ -77,20 +77,22 @@ public struct Receipts: Sendable {
             throw ShelfError("无法读取安装收据数据库")
         }
         let ids = all.filter { !$0.lowercased().hasPrefix("com.apple.") && !$0.hasPrefix("-") }.sorted()
+        let progressStep = max(1, (ids.count + 19) / 20)
+        let extensions = Format.allCases.map { "." + $0.suffix }
         var result: [Receipt] = [], warnings: [String] = []
         for (index, id) in ids.enumerated() {
             try Task.checkCancellation()
-            progress(index, ids.count)
+            if index.isMultiple(of: progressStep) { progress(index, ids.count) }
             do {
                 let meta = try dictionary(["--pkg-info-plist", id])
                 guard let location = meta["install-location"] as? String, meta["volume"] as? String == "/" else { continue }
                 let base = location.hasPrefix("/") ? location : "/" + location
                 let raw = try run(["--files", id])
                 // Discard non-audio receipts before allocating URLs for their payloads.
-                let extensions = Format.allCases.map { "." + $0.suffix }
+                let lowerBase = base.lowercased()
                 guard let body = String(data: raw, encoding: .utf8),
                       extensions.contains(where: { body.range(of: $0, options: .caseInsensitive) != nil ||
-                          base.lowercased().contains($0) }) else { continue }
+                          lowerBase.contains($0) }) else { continue }
                 let roots = Set(try Self.paths(raw, base: base).compactMap { path in
                     bundleRoot(path, layout: layout, allowApps: false)
                 })

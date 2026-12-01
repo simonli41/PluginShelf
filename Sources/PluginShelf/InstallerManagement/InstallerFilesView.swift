@@ -2,7 +2,7 @@ import InstallerShelfCore
 import InstallerShelfWorkflow
 import SwiftUI
 
-struct FileLibrary: View {
+struct InstallerFilesView: View {
     @EnvironmentObject private var model: ShelfModel
     @Environment(\.shelfColors) private var colors
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -22,7 +22,7 @@ struct FileLibrary: View {
                     fileTable(items, compact: tableWidth < 470)
                         .frame(minWidth: 0, maxWidth: .infinity)
                     if showInspector {
-                        FileInspector(item: selected, page: page, compact: inspectorWidth < 240)
+                        InstallerFileInspector(item: selected, page: page, compact: inspectorWidth < 240)
                             .frame(width: inspectorWidth)
                             .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .trailing)))
                     }
@@ -30,7 +30,7 @@ struct FileLibrary: View {
                 .frame(maxHeight: .infinity)
                 .animation(reduceMotion ? nil : ShelfMotion.spatial, value: showInspector)
                 status
-                ShelfFeedback()
+                InstallerFeedback()
                 footer(items)
             }
         }
@@ -275,7 +275,7 @@ struct FileLibrary: View {
     }
 }
 
-struct FileInspector: View {
+private struct InstallerFileInspector: View {
     @EnvironmentObject private var model: ShelfModel
     @Environment(\.shelfColors) private var colors
     let item: InstallerItem?
@@ -283,7 +283,7 @@ struct FileInspector: View {
     let compact: Bool
 
     var body: some View {
-        InspectorPanel(title: "项目详情", symbol: "sidebar.trailing") {
+        InstallerInspectorPanel(title: "项目详情", symbol: "sidebar.trailing") {
             if let item {
                 ScrollView {
                     details(item)
@@ -385,7 +385,7 @@ struct FileInspector: View {
     }
 }
 
-struct InspectorPanel<Content: View>: View {
+struct InstallerInspectorPanel<Content: View>: View {
     @Environment(\.shelfColors) private var colors
     let title: String
     let symbol: String
@@ -441,6 +441,17 @@ private extension InstallerItem {
         case .fileExtension: return "." + format.lowercased()
         case .reviewArchive: return "." + format.lowercased() + "，请确认内容"
         case .existingArchiveItem: return "已归档"
+        }
+    }
+}
+
+private extension ShelfColors {
+    func kind(_ kind: InstallerKind) -> (fill: Color, ink: Color) {
+        switch kind {
+        case .diskImage, .application: return (secondaryContainer, onSecondaryContainer)
+        case .package, .folder: return (primaryContainer, onPrimaryContainer)
+        case .compressed: return (roseContainer, onRoseContainer)
+        case .other: return (containerHigh, muted)
         }
     }
 }

@@ -92,7 +92,7 @@ struct MainView: View {
                     case .receipts: ReceiptView()
                     case .vault: HistoryView(finder: finder)
                     case .snapshots: SnapshotView()
-                    case .installers: InstallerWorkspace(model: installers)
+                    case .installers: InstallerManagementView()
                     }
                 }
                 .frame(maxHeight: .infinity)
@@ -174,13 +174,17 @@ struct MainView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Button("保护与忽略规则", systemImage: "lock.shield") { rules = true }
-                    .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
-                Toggle("Finder 协助移动", isOn: $finder)
-                    .toggleStyle(.checkbox).controlSize(.small)
-                    .shelfType(.label).foregroundStyle(colors.muted)
-                    .padding(.horizontal, 11)
-                    .help("普通移动被拒时，让 Finder 请求系统授权。仅在此次打开期间生效。")
+                if m.page == .installers {
+                    InstallerFolderButtons()
+                } else {
+                    Button("保护与忽略规则", systemImage: "lock.shield") { rules = true }
+                        .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
+                    Toggle("Finder 协助移动", isOn: $finder)
+                        .toggleStyle(.checkbox).controlSize(.small)
+                        .shelfType(.label).foregroundStyle(colors.muted)
+                        .padding(.horizontal, 11)
+                        .help("普通移动被拒时，让 Finder 请求系统授权。仅在此次打开期间生效。")
+                }
             }
             .padding(.horizontal, 9)
             .padding(.bottom, 14)
@@ -215,7 +219,12 @@ struct MainView: View {
         case .receipts: return "按安装包检查插件、独立程序与关联文件"
         case .vault: return "恢复停用项、撤销目录整理或处理暂存文件"
         case .snapshots: return "查看安装前后新增、移除和变更的插件"
-        case .installers: return "整理下载文件夹中的安装包，按批归档或恢复"
+        case .installers:
+            switch installers.page {
+            case .inbox: return "将勾选的安装包移到「下载」里的「安装包归档」。"
+            case .archive: return "下载 / 安装包归档"
+            case .history: return "按批次查看归档记录，或恢复到下载文件夹。"
+            }
         }
     }
 }

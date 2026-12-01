@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import RackCore
 
@@ -125,6 +126,35 @@ private final class Fixture {
     let f = try Fixture(), outsider = try f.plugin(at: f.root)
     #expect(throws: (any Error).self) { try Vault(f.layout).stage([Candidate(outsider.path)]) }
     #expect(f.fm.fileExists(atPath: outsider.path))
+}
+
+@Test func receiptDiscoveryLimitsProgressUpdatesAndKeepsTheResult() throws {
+    let f = try Fixture()
+    let plugin = try f.plugin()
+    let ids = (1...120).map { "example.receipt.\($0)" }
+    let packageList = try PropertyListSerialization.data(fromPropertyList: ids, format: .xml, options: 0)
+    let metadata = try PropertyListSerialization.data(fromPropertyList: ["volume": "/", "install-location": f.root.path],
+                                                       format: .xml, options: 0)
+    let relative = plugin.path.dropFirst(f.root.path.count + 1)
+    let pluginFiles = Data((relative + "/Contents/Info.plist\n").utf8)
+    let progress = OSAllocatedUnfairLock(initialState: [Int]())
+    let receipts = Receipts(query: { arguments in
+        switch arguments.first {
+        case "--pkgs-plist": return packageList
+        case "--pkg-info-plist": return metadata
+        case "--files": return arguments.last == "example.receipt.120" ? pluginFiles : Data("README.txt\n".utf8)
+        default: throw ShelfError("Unexpected receipt command")
+        }
+    })
+    let (rows, warnings) = try receipts.discover(f.layout) { done, total in
+        #expect(total == ids.count)
+        progress.withLock { $0.append(done) }
+    }
+    let updates = progress.withLock { $0 }
+    #expect(updates == Array(stride(from: 0, through: 120, by: 6)))
+    #expect(warnings.isEmpty)
+    #expect(rows.map(\.id) == ["example.receipt.120"])
+    #expect(rows.first?.plugins == [plugin.path])
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["PLUGIN_SHELF_LIVE_READ"] == "1"))

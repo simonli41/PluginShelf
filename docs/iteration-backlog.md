@@ -14,3 +14,14 @@
 | 在 GitHub 验证 InstallerShelf 独立测试 | 主包测试覆盖安装包页面的集成流程，独立包另外覆盖压缩包识别、日志恢复和并发归档。 | 已将独立包测试接入现有 macOS 15 和 27 矩阵，本地 14 项通过。 |
 
 本机 macOS 15.5 主包 24 项、InstallerShelf 独立包 14 项全通过。通用 ZIP 解压后通过双架构签名校验，Apple Silicon 与 Rosetta 的只读扫描均与上游一致。同机同工具链的 ZIP 从 3,591,846 字节到 3,599,833 字节，增加 7,987 字节（0.22%），无新增运行时依赖。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+### 每 30 分钟排程的首轮（手动启动）
+
+上游转到 `codex/0.4.7-installer-management` 的 `e151d37`。它基于封存的 0.4.7，已有新版安装包管理界面，InstallerShelf 的测试也已并入主测试套件。独立分支带入此前的清单修复和 Node.js 24 Actions 更新。 [上游提交](https://github.com/simonli41/PluginShelf/commit/e151d37764bfb21ae270d709cfde5b178f7baca5)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 减少安装收据扫描触发的界面刷新 | 收据扫描原先逐张通知界面。刷新后，上一轮排队的通知还可能覆盖新一轮的进度。 | 按批发布扫描进度，丢弃过期通知，并一次更新安装日期索引。模拟 120 张收据时从 121 次通知降至 21 次，返回相同的音频插件收据。真实收据只读回归通过。 |
+| 将已有改进接入新版安装包管理 | 上游改变了 InstallerShelf 的包结构和测试入口。 | 清单回归继续通过，InstallerShelf 测试通过仓库根目录命令运行。用真实测试窗口验证了进入安装包页、归档、撤销和返回插件库。 |
+
+本机 macOS 15.5 的 39 项测试全部通过，包含真实桌面点击、实时只读收据和临时样本废纸篓测试。ZIP 与 PKG 中的 App 文件一致，均通过双架构签名校验。Apple Silicon 与 Rosetta 的只读扫描输出均与新上游一致。同工具链的通用 ZIP 从 3,687,858 字节到 3,697,477 字节，增加 9,619 字节（0.26%），无新增运行时依赖。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)

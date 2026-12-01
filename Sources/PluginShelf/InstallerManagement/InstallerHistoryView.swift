@@ -2,7 +2,7 @@ import InstallerShelfCore
 import InstallerShelfWorkflow
 import SwiftUI
 
-struct HistoryView: View {
+struct InstallerHistoryView: View {
     @EnvironmentObject private var model: ShelfModel
     @Environment(\.shelfColors) private var colors
 
@@ -26,7 +26,7 @@ struct HistoryView: View {
                     }
                     .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
                 }
-                ShelfFeedback()
+                InstallerFeedback()
                 HStack(spacing: 8) {
                     Text("\(batches.count) 批记录").shelfType(.label).foregroundStyle(colors.muted)
                     if restorable > 0 {
@@ -88,7 +88,7 @@ struct HistoryView: View {
     }
 
     private func batchInspector(_ batch: ArchiveBatch?) -> some View {
-        InspectorPanel(title: "本批项目", symbol: "list.bullet.rectangle") {
+        InstallerInspectorPanel(title: "本批项目", symbol: "list.bullet.rectangle") {
             if let batch {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {

@@ -57,6 +57,7 @@ final class Model: ObservableObject {
     @Published var ignored = Set<String>()
     @Published var inventoryReady = false
     private var receiptTask: Task<Void, Never>?
+    private var receiptScanID: UUID?
     private var detailsTask: Task<Void, Never>?
     private var operationID = UUID()
     private var activeTask: Task<Void, Never>?
@@ -113,6 +114,7 @@ final class Model: ObservableObject {
     }
     func refresh() {
         guard busy == nil else { return }
+        receiptScanID = nil
         receiptTask?.cancel(); receiptTask = nil; scanningReceipts = false
         detailsTask?.cancel(); selectedPackage = nil; details = PackageDetails(); packageSelection = []
         receipts = []; receiptReady = false; receiptWarnings = []
@@ -126,24 +128,32 @@ final class Model: ObservableObject {
     }
     func loadReceipts() {
         guard !receiptReady && !scanningReceipts else { return }
+        let scanID = UUID()
+        receiptScanID = scanID
         scanningReceipts = true; receiptProgress = "准备读取安装收据"
         let layout = self.layout
         receiptTask = Task {
             let worker = Task.detached {
                 try Receipts().discover(layout) { done, total in
-                    Task { @MainActor in self.receiptProgress = "已检查 \(done) / \(total) 张收据" }
+                    Task { @MainActor in
+                        guard self.receiptScanID == scanID else { return }
+                        self.receiptProgress = "已检查 \(done) / \(total) 张收据"
+                    }
                 }
             }
             do {
                 let (rows, warnings) = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
-                receipts = rows; receiptWarnings = warnings; receiptReady = true
-                receiptDates = [:]
+                var dates: [String: Date] = [:]
                 for row in rows {
                     guard let date = row.date else { continue }
-                    for path in row.plugins { receiptDates[path] = max(receiptDates[path] ?? date, date) }
+                    for path in row.plugins { dates[path] = max(dates[path] ?? date, date) }
                 }
+                receiptDates = dates
+                receipts = rows; receiptWarnings = warnings; receiptReady = true
             } catch { if Task.isCancelled { return }; message = error.localizedDescription }
+            receiptScanID = nil
+            receiptTask = nil
             scanningReceipts = false
         }
     }
