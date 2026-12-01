@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ScreenCaptureKit
 import SwiftUI
 import InstallerShelfCore
 import InstallerShelfWorkflow
@@ -144,28 +145,46 @@ private func renderLibraryPreviews(from model: Model, defaults: UserDefaults, di
     }
 }
 
+@MainActor private let previewApplication: NSApplication = {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    app.finishLaunching()
+    return app
+}()
+
 @MainActor
 private func render<Content: View>(_ content: Content, defaults: UserDefaults, in location: URL, dark: Bool = false,
                                   width: CGFloat = 1280, height: CGFloat = 740, installers: ShelfModel? = nil) async throws {
-    _ = NSApplication.shared
+    _ = previewApplication
     let host = NSHostingView(rootView: content.environmentObject(installers ?? ShelfModel()).defaultAppStorage(defaults)
         .environment(\.controlActiveState, .key)
         .environment(\.locale, Locale(identifier: "zh_CN")))
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+    let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: width, height: height + 90)
+    let size = CGSize(width: min(width, screen.width), height: min(height, screen.height - 90))
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     window.title = "PluginShelf"
     window.contentView = host
-    NSApp.setActivationPolicy(.regular)
-    NSApp.activate()
+    window.center()
     window.makeKeyAndOrderFront(nil)
+    previewApplication.activate(ignoringOtherApps: true)
     defer { window.orderOut(nil) }
     try await Task.sleep(nanoseconds: 650_000_000)
     host.layoutSubtreeIfNeeded()
-    let frame = try #require(host.superview)
-    let bitmap = try #require(frame.bitmapImageRepForCachingDisplay(in: frame.bounds))
-    frame.cacheDisplay(in: frame.bounds, to: bitmap)
-    let data = try #require(bitmap.representation(using: .png, properties: [:]))
+    // Capture this test process's own window. The WindowServer composites native glass,
+    // Metal canvases and the title bar after AppKit's offscreen drawing pass.
+    let ownWindows = try await SCShareableContent.currentProcess.windows
+    let source = try #require(ownWindows.first { $0.windowID == CGWindowID(window.windowNumber) })
+    let filter = SCContentFilter(desktopIndependentWindow: source)
+    let configuration = SCStreamConfiguration()
+    configuration.width = Int(filter.contentRect.width * CGFloat(filter.pointPixelScale))
+    configuration.height = Int(filter.contentRect.height * CGFloat(filter.pointPixelScale))
+    configuration.showsCursor = false
+    configuration.ignoreShadowsSingleWindow = true
+    configuration.ignoreGlobalClipSingleWindow = true
+    let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+    let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
     try data.write(to: location)
 }
 

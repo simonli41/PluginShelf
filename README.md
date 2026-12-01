@@ -169,14 +169,15 @@ PluginShelf 在同一个窗口管理已安装的音频插件和下载的安装�
 
 ## 从源码构建
 
-需要 macOS、支持 Swift Testing 的 Swift 工具链（本地使用 Swift 6.1.2），以及 macOS 15 或更新的 SDK。可以使用 Xcode，也可以使用含相应 SDK 的 Command Line Tools。工程使用 Swift Package Manager，构建脚本还使用系统的 `lipo`、`iconutil`、`codesign` 和 `ditto`。请在仓库根目录运行命令。
+0.5.0 正式包使用完整 Xcode 27.2 和 macOS 27.2 SDK。Xcode 提供 SwiftUI 的 State 宏插件。本机的 macOS 15.5 兼容包使用 Command Line Tools 16.4。工程使用 Swift Package Manager 和系统的 `lipo`、`iconutil`、`codesign`、`ditto`。请在仓库根目录运行命令。
 
 ```sh
+export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
 swift --version
 xcrun --show-sdk-version
 swift test --disable-xctest
 swift test --package-path InstallerShelf --disable-xctest
-DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer REQUIRED_SDK_VERSION=27.2 scripts/build-app.sh
+REQUIRED_SDK_VERSION=27.2 scripts/build-app.sh
 open dist/PluginShelf.app
 ```
 
@@ -259,6 +260,7 @@ PLUGIN_SHELF_SCREENSHOT="$PWD/docs/plugin-library.png" \
 | --- | --- |
 | [Package.swift](Package.swift) | 平台版本、应用、核心库和测试目标 |
 | [Sources/PluginShelf](Sources/PluginShelf) | SwiftUI 原生窗口、中文界面、筛选、多选、任务状态和异步交互 |
+| [InstallerShelf/Sources](InstallerShelf/Sources) | 下载扫描、原包归档、日志和共享状态模型，以及原独立 App 入口 |
 | [Sources/RackCore/Library.swift](Sources/RackCore/Library.swift) | 格式、路径边界、目录扫描、基本元数据、快照比较和本地安装 |
 | [Sources/RackCore/Receipts.swift](Sources/RackCore/Receipts.swift) | 收据发现、路径组合、可选项和默认保留规则 |
 | [Sources/RackCore/ReceiptRemoval.swift](Sources/RackCore/ReceiptRemoval.swift) | 移除收据前的剩余文件及恢复区核查、独立管理员请求 |

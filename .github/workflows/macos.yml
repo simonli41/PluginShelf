@@ -55,7 +55,7 @@ jobs:
           ditto -x -k dist/PluginShelf-universal.zip "$RUNNER_TEMP/shelf"
           app="$RUNNER_TEMP/shelf/PluginShelf.app"
           codesign --verify --strict --all-architectures "$app"
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/PluginShelf"
+          lipo "$app/Contents/MacOS/PluginShelf" -verify_arch arm64 x86_64
           xcrun vtool -show-build "$app/Contents/MacOS/PluginShelf"
           "$app/Contents/MacOS/PluginShelf" --check
           "$app/Contents/MacOS/PluginShelf" --check-window
