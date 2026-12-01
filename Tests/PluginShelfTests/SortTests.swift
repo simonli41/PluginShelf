@@ -33,3 +33,39 @@ import Testing
     model.loadSearch(try JSONDecoder().decode(SavedSearch.self, from: JSONSerialization.data(withJSONObject: old)))
     #expect(model.catalogOrder == .version && model.catalogSort.order == .reverse)
 }
+
+@MainActor @Test func savedSearchRestoresTheExactProductFamilyAfterRelaunch() throws {
+    let suite = "test.PluginShelf.familySearch." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let model = Model(defaults: defaults)
+    let fixtures: [(id: String, vendor: String, format: Format)] = [
+        ("desk-au", "Desk Audio", .au),
+        ("desk-vst3", "Desk Audio", .vst3),
+        ("harbor-vst3", "Harbor DSP", .vst3),
+    ]
+    for fixture in fixtures {
+        model.inventory.plugins.append(Plugin(path: fixture.id, name: "Copper Delay", format: fixture.format,
+            scope: "当前用户", version: "1.0", bundleID: fixture.id, modified: Date(), link: false))
+        model.applyOverride(CatalogOverride(vendor: fixture.vendor, family: "Copper Delay"), path: fixture.id)
+    }
+    let family = try #require(model.catalog.first { $0.id == "desk-au" })
+    model.focusedFamily = family.familyKey
+    let expected: Set<String> = ["desk-au", "desk-vst3"]
+    #expect(Set(model.visibleCatalog.map(\.id)) == expected)
+    model.saveSearch("Copper Delay")
+
+    let reopened = Model(defaults: defaults)
+    reopened.inventory = model.inventory
+    #expect(reopened.visibleCatalog.count == fixtures.count)
+    let preset = try #require(reopened.savedSearches.first)
+    reopened.loadSearch(preset)
+    #expect(reopened.focusedFamily == family.familyKey)
+    #expect(Set(reopened.visibleCatalog.map(\.id)) == expected)
+
+    let encoded = try JSONEncoder().encode(preset)
+    var legacy = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    legacy.removeValue(forKey: "familyKey")
+    reopened.loadSearch(try JSONDecoder().decode(SavedSearch.self, from: JSONSerialization.data(withJSONObject: legacy)))
+    #expect(reopened.focusedFamily == nil && reopened.visibleCatalog.count == fixtures.count)
+}

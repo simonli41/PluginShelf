@@ -58,6 +58,7 @@ struct SavedSearch: Identifiable, Codable, Equatable {
     let filter: CatalogFilter
     let order: CatalogOrder
     var descending: Bool?
+    let familyKey: String?
 }
 
 extension Model {
@@ -143,7 +144,7 @@ extension Model {
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !label.isEmpty else { return }
         let preset = SavedSearch(name: label, query: query, format: format, scope: scope, filter: catalogFilter, order: catalogOrder,
-                                 descending: catalogSort.order == .reverse)
+                                 descending: catalogSort.order == .reverse, familyKey: focusedFamily)
         savedSearches.removeAll { $0.name.localizedCaseInsensitiveCompare(label) == .orderedSame }
         savedSearches.append(preset)
         defaults.set(try? JSONEncoder().encode(savedSearches), forKey: "catalogSavedSearches")
@@ -160,6 +161,6 @@ extension Model {
         var sort = preset.order.comparator
         if let descending = preset.descending { sort.order = descending ? .reverse : .forward }
         catalogSort = sort
-        focusedFamily = nil
+        focusedFamily = preset.familyKey
     }
 }

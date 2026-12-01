@@ -195,8 +195,9 @@ struct LibraryView: View {
         if m.catalogFilter.familiesOnly {
             tokens.append(.init(id: "family-count", title: "多条目系列") { m.catalogFilter.familiesOnly = false })
         }
-        if let key = m.focusedFamily, let item = families[key]?.first {
-            tokens.append(.init(id: "family", title: item.family) { m.focusedFamily = nil })
+        if let key = m.focusedFamily {
+            let title = families[key]?.first?.family ?? "产品系列"
+            tokens.append(.init(id: "family", title: title) { m.focusedFamily = nil })
         }
         return tokens
     }
