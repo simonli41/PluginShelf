@@ -168,6 +168,7 @@ private func render<Content: View>(_ content: Content, defaults: UserDefaults, i
     window.toolbarStyle = .unified
     window.title = "PluginShelf"
     window.contentView = host
+    window.setContentSize(size)
     window.center()
     window.makeKeyAndOrderFront(nil)
     previewApplication.activate(ignoringOtherApps: true)
@@ -179,8 +180,8 @@ private func render<Content: View>(_ content: Content, defaults: UserDefaults, i
     let source = try #require(ownWindows.first { $0.windowID == CGWindowID(window.windowNumber) })
     let filter = SCContentFilter(desktopIndependentWindow: source)
     let configuration = SCStreamConfiguration()
-    configuration.width = Int(filter.contentRect.width * CGFloat(filter.pointPixelScale))
-    configuration.height = Int(filter.contentRect.height * CGFloat(filter.pointPixelScale))
+    configuration.width = Int((window.frame.width * window.backingScaleFactor).rounded())
+    configuration.height = Int((window.frame.height * window.backingScaleFactor).rounded())
     configuration.showsCursor = false
     configuration.ignoreShadowsSingleWindow = true
     configuration.ignoreGlobalClipSingleWindow = true
@@ -196,9 +197,13 @@ private func render<Content: View>(_ content: Content, defaults: UserDefaults, i
     let locations = ShelfLocations(downloads: downloads, stateDirectory: root.appendingPathComponent("InstallerShelf"))
     try fm.createDirectory(at: downloads, withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: root) }
-    for name in ["Aurora Synth.dmg", "Copper Tools.pkg", "Harbor Strings.dmg", "Studio Sounds.iso"] {
+    for name in ["Aurora Synth.dmg", "Harbor Strings.dmg", "Studio Sounds.iso"] {
         try Data(name.utf8).write(to: downloads.appendingPathComponent(name))
     }
+    for (name, kilobytes) in [("Copper Tools.pkg", 768), ("Echo Space.dmg", 1280), ("Orbit Keys.mpkg", 384)] {
+        try Data(repeating: 0, count: kilobytes * 1024).write(to: downloads.appendingPathComponent(name))
+    }
+    try fm.createDirectory(at: downloads.appendingPathComponent("Tape Console.app/Contents"), withIntermediateDirectories: true)
 
     // Seed a batch and a retained identity through the standalone application's store.
     let oldStore = ShelfStore(locations: locations)
@@ -213,7 +218,7 @@ private func render<Content: View>(_ content: Content, defaults: UserDefaults, i
     installers.start()
     try await settleInstaller(installers)
     #expect(installers.count(in: .kept) == 1 && installers.count(in: .review) == 1)
-    #expect(installers.checkedItems.map(\.name) == ["Copper Tools.pkg"])
+    #expect(installers.checkedItems.map(\.name) == ["Copper Tools.pkg", "Echo Space.dmg", "Orbit Keys.mpkg", "Tape Console.app"])
 
     let previews = ProcessInfo.processInfo.environment["PLUGIN_SHELF_PREVIEW_DIRECTORY"].map { URL(fileURLWithPath: $0) }
     let suite = "test.PluginShelf.installers." + UUID().uuidString
@@ -234,6 +239,7 @@ private func render<Content: View>(_ content: Content, defaults: UserDefaults, i
     try await settleInstaller(installers)
     let newBatch = try #require(installers.notice?.batchID)
     #expect(installers.snapshot?.archived.count == 2)
+    #expect(fm.fileExists(atPath: downloads.appendingPathComponent("Echo Space.dmg").path))
     installers.page = .archive
     let origin = try #require(installers.visibleItems.first(where: { $0.name == oldItem.name })?.origin)
     #expect(origin.batchID == oldBatch)
