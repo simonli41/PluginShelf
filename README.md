@@ -4,9 +4,9 @@ PluginShelf 在同一个窗口管理已安装的音频插件和下载的安装�
 
 ## 0.5.0 · Liquid Glass
 
-导航、标题栏、工具栏和红绿灯使用系统组件。搜索、格式切换与主操作采用原生液态玻璃；波形随页面切换变换。默认跟随系统，可选浅色或深色。macOS 15 使用兼容材质。目标构建环境是 Xcode 27.2 和 macOS 27.2 SDK，最低部署版本为 macOS 15.0。各平台的实测记录见[维护记录](docs/liquid-glass/maintenance.md)。
+导航、标题栏、工具栏和红绿灯使用系统组件。搜索、格式切换与主操作采用原生液态玻璃，波形随页面切换而变化。默认跟随系统，可选浅色或深色。macOS 15 使用兼容材质。0.5.0 已用 Xcode 27.2 和 macOS 27.2 SDK 构建，同一通用包在 macOS 27.0.1 和 15.8.2 通过运行验证，最低部署版本为 15.0。 [构建与验收](https://github.com/simonli41/PluginShelf/actions/runs/46585145330) · [维护记录](docs/liquid-glass/maintenance.md)
 
-![PluginShelf 的插件库、格式筛选和停靠详情，数据为合成样本](docs/liquid-glass/library.jpg)
+![macOS 27 系统窗口中的插件库、格式筛选和详情，数据为合成样本](docs/liquid-glass/library.jpg)
 
 侧栏的「安装包」包含待整理、已归档与整理记录。勾选后点「归档」移动到 `~/Downloads/安装包归档`。从独立版 InstallerShelf 升级可以继续使用原有批次、保留项和单项恢复。 [使用与设计说明](docs/liquid-glass/specification.md) · [实施计划](docs/liquid-glass/plan.md)
 

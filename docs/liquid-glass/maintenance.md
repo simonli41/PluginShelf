@@ -69,3 +69,26 @@ codesign --verify --strict --all-architectures "$app"
 - 第二轮的两个包共 38 项测试通过。macOS 15.8.2 在解压出的同一 App 上完成了签名、双架构、只读扫描和原生窗口控件检查。macOS 27.0.1 的 lipo 对同一命令仍报告输入文件数量错误，故改用打包环节已经验证的 `vtool -arch` 逐片读取构建记录。本机以缺失的 i386 切片作反例，确认该检查会以非零状态退出。 [第二轮构建](https://github.com/simonli41/PluginShelf/actions/runs/46583544466)
 - 合成后的 27 系统截图中，标题文字和工具栏已完整，虚拟显示器的波形仍缺失。将 Canvas 换为可插值的 SwiftUI Shape，使用同一组坐标绘制曲面、细线与高光边缘。标题的静态艺术与窗口的透明度偏好独立，减少动态效果仍可关闭过渡。预览窗口采用统一工具栏和完整尺寸内容区。
 - 本机发现 ScreenCaptureKit 为新创建的整幅内容窗口短暂报告 252 × 260 的预览尺寸。改从已布局的 NSWindow 和屏幕倍率计算导出尺寸，复核本机安装包样图为 2560 × 1480。样本加入 DMG、MPKG 和 APP，一次回归可以同时证明筛选外仍被勾选的文件留在原位。
+- 引入矢量波形后的通用 App 已先在 macOS 15.8.2 和 27.0.1 交叉运行。两台机器各自解压同一制品，逐架构读取成功，并从实际启动的主窗口确认系统工具栏及三个标准按钮。 [双系统验证](https://github.com/simonli41/PluginShelf/actions/runs/46584756242)
+
+## 0.5.0（14）交付验收
+
+代码提交为 `94cf4454fafd82770d329eb686ae6864be360aca`。正式包使用 Xcode 27.2（27B52）、Swift 6.4.2 与 macOS 27.2 SDK。打包和两项兼容性作业均通过。此后的文档提交仅收录本次数据与截图。 [代码快照](https://github.com/simonli41/PluginShelf/commit/94cf4454fafd82770d329eb686ae6864be360aca) · [交付构建与制品](https://github.com/simonli41/PluginShelf/actions/runs/46585145330)
+
+| 验收项目 | 结果 |
+| --- | --- |
+| 两个 Swift 包 | macOS 27 和本机均通过 20 项 RackCore、4 项主应用工作流、14 项 InstallerShelf 测试，共 38 项。文件移动和恢复测试使用临时目录。 |
+| Apple Silicon 与 Intel 切片 | 从最终 ZIP 解压后逐片读取 LC_BUILD_VERSION。arm64、x86_64 均为 SDK 27.2，最低系统 15.0。可执行文件引用系统的 GlassEffectContainer 和 GlassProminentButtonStyle。 |
+| macOS 27.0.1（26A434）与 15.8.2（24H232） | 同一份 ZIP 在各自运行器解压后通过签名校验，完成只读扫描、主窗口、统一工具栏及三颗可用的标准窗控检查。 |
+| 本机 macOS 15.5（24F74） | 从 GitHub 下载并核对制品。arm64 原生和 Rosetta 的只读扫描输出一致，两种架构均通过窗口检查。随后用 Launch Services 启动交付目录中的 App。 |
+| 视觉 | macOS 27 生成十张合成样本窗口图，检查了浅色、深色、插件与安装包详情、窄窗和波形。维护截图采集自测试进程，窗控呈非活动状态。 |
+| 签名 | 即席签名，启用 hardened runtime。包完整性通过 codesign 严格校验。本次交付未办理 Developer ID 签名与 Apple 公证。 |
+
+本地交付目录为 `dist/PluginShelf-0.5.0/`，其中包含解压后的 App、原始通用 ZIP、SHA256SUMS.txt 以及十张 PNG 预览。
+
+| 文件 | SHA-256 |
+| --- | --- |
+| PluginShelf-universal.zip（交付文件） | `10d061b4894c12efba30a2b5595835220fbfbde4788a5aecbe9b61e2d58d06e2` |
+| GitHub Actions 的外层制品 ZIP | `0ed76ca66f10ad0f6add295a6042cfe8f019254a9d3f8f8cac07442dca74ef1e` |
+
+在交付目录运行 `shasum -a 256 -c SHA256SUMS.txt` 可核对下载文件。浅色截图取自该次运行，并在不改变尺寸的情况下转为 JPEG，便于在仓库中查看。 [插件库截图](library.jpg) · [安装包截图](installers.jpg)
