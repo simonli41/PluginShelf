@@ -34,7 +34,13 @@ private func settle(_ model: Model) async throws {
         }
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: bundle.appendingPathComponent("Info.plist"))
     }
-    model.start(); try await settle(model)
+    #expect(!model.canSaveSnapshot)
+    model.record()
+    #expect(model.baseline == nil)
+    model.start()
+    #expect(!model.canSaveSnapshot)
+    try await settle(model)
+    #expect(model.canSaveSnapshot)
     #expect(model.visible.count == 8)
     model.query = "vendor:\"Desk Audio\" type:fx"
     #expect(model.visible.count == 2)
@@ -63,7 +69,16 @@ private func settle(_ model: Model) async throws {
         model.toggleFavorites([active.id])
         model.selected.removeAll()
     }
-    model.record(); model.query = "Copper"; model.format = .vst3
+    model.record()
+    let baselineURL = layout.store.appendingPathComponent("baseline.json")
+    let baselineData = try Data(contentsOf: baselineURL)
+    model.refresh()
+    #expect(!model.canSaveSnapshot)
+    model.record()
+    #expect(try Data(contentsOf: baselineURL) == baselineData)
+    try await settle(model)
+    #expect(model.canSaveSnapshot)
+    model.query = "Copper"; model.format = .vst3
     let plugin = try #require(model.visible.first)
     model.selected = [plugin.path]
     model.protect([plugin.path], add: true); model.previewLibrary()

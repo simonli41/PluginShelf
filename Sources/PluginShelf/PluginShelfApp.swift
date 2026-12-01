@@ -33,6 +33,7 @@ struct PluginShelfApp: App {
                 Button("刷新插件库") { model.refresh() }.keyboardShortcut("r").disabled(model.busy != nil)
                 Button("安装本地插件…") { model.install() }.keyboardShortcut("o").disabled(model.busy != nil)
                 Button("导出插件清单…") { model.export() }.keyboardShortcut("e", modifiers: [.command, .shift])
+                    .disabled(!model.canSaveSnapshot)
             }
         }
     }
@@ -270,11 +271,16 @@ struct SnapshotView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Button(m.baseline == nil ? "记录当前清单" : "更新基准…") { if m.baseline == nil { m.record() } else { replace = true } }
+                    .disabled(!m.canSaveSnapshot)
                 Button("导出当前清单…") { m.export() }
+                    .disabled(!m.canSaveSnapshot)
                 Spacer()
                 if let b = m.baseline { Text("基准 · " + b.date.formatted()).font(.caption).foregroundStyle(.secondary) }
             }
-            if m.baseline == nil {
+            if !m.inventoryReady {
+                ProgressView("正在扫描插件目录")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if m.baseline == nil {
                 ContentUnavailableView("先记录安装前的清单", systemImage: "square.stack.3d.up", description: Text("装好插件后按 ⌘R 刷新，即可查看变化。"))
             } else if m.differences.isEmpty {
                 ContentUnavailableView("相对基准没有变化", systemImage: "equal.circle")
@@ -282,6 +288,7 @@ struct SnapshotView: View {
             Spacer(minLength: 0)
         }.padding(16).confirmationDialog("用当前扫描覆盖旧基准？", isPresented: $replace) {
             Button("更新基准") { m.record() }
+                .disabled(!m.canSaveSnapshot)
         }
     }
 }

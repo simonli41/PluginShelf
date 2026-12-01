@@ -84,6 +84,7 @@ final class Model: ObservableObject {
     }
     var visible: [Plugin] { visibleCatalog.map(\.plugin) }
     var chosen: [Plugin] { visible.filter { selected.contains($0.path) } }
+    var canSaveSnapshot: Bool { inventoryReady && busy == nil }
     var differences: [String] { baseline.map { Snapshot(inventory.plugins).changes(from: $0) } ?? [] }
     func protect(_ paths: [String], add: Bool) {
         if add { filters.formUnion(paths) } else { filters.subtract(paths) }
@@ -241,7 +242,7 @@ final class Model: ObservableObject {
         busy = nil; refresh()
     }
     func record() {
-        guard inventoryReady else { return }
+        guard canSaveSnapshot else { return }
         let snap = Snapshot(inventory.plugins)
         do {
             try FileManager.default.createDirectory(at: layout.store, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -250,12 +251,14 @@ final class Model: ObservableObject {
         } catch { message = error.localizedDescription }
     }
     func export() {
+        guard canSaveSnapshot else { return }
+        let snapshot = Snapshot(inventory.plugins)
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = "PluginShelf-inventory.json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]; encoder.dateEncodingStrategy = .iso8601
-            try encoder.encode(Snapshot(inventory.plugins)).write(to: url, options: .atomic)
+            try encoder.encode(snapshot).write(to: url, options: .atomic)
         } catch { message = error.localizedDescription }
     }
     func reveal(_ paths: [String]) { NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) }) }
