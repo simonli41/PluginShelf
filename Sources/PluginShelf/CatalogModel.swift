@@ -99,8 +99,9 @@ extension Model {
             (format == nil || format == item.plugin.format) &&
             (scope == "全部位置" || item.plugin.scope == scope) &&
             (vendor == nil || vendor == VendorCatalog.canonicalName(item.vendor)) &&
-            (catalogFilter.kind == nil || catalogFilter.kind == item.kind ||
-                (item.kind == .mixed && [.effect, .instrument].contains(catalogFilter.kind))) &&
+            (catalogFilter.kind.map { kind in
+                item.kind == kind || (item.kind == .mixed && PluginKind.mixedFilterKinds.contains(kind))
+            } ?? true) &&
             (!catalogFilter.receiptOnly || item.receiptDate != nil) &&
             (!catalogFilter.favoritesOnly || item.favorite) &&
             (!catalogFilter.familiesOnly || (familyGroups[item.familyKey]?.count ?? 0) > 1) &&

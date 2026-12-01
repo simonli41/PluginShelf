@@ -121,3 +121,13 @@
 | 短版本缺失时显示可读取的版本 | 短版本字段为空白或类型异常时，插件库会跳过构建号，版本列以及按版本检索可能漏掉信息。 | 依次读取短版本、构建号和 VST3 模块版本，跳过空白与非字符串。用 AU 和 VST3 临时样本覆盖优先级、无版本占位以及按构建号检索。 [Apple 短版本](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring) · [Apple 构建号](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion) · [Steinberg 模块信息](https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical%2BDocumentation/VST%2BModule%2BArchitecture/ModuleInfo-JSON.html) |
 
 本机 macOS 15.5 的 65 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 含相同的 App 文件，双架构签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮增加 569 字节（0.014%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+### 04:44 定时迭代
+
+核对开发分支、发布记录和仓库反馈。本轮基于 0.5.0 构建 18 的 `4c9e7d0`。 [上游提交](https://github.com/simonli41/PluginShelf/commit/4c9e7d0f14405df347dbf735d3ad805d95fc089e)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 类型查询纳入多用途插件 | 在插件库输入 `type:fx` 或 `类型:乐器` 时，旧版会漏掉类型菜单已纳入的多用途插件。 | 搜索与类型菜单共用多用途的分类规则。使用效果器、乐器和多用途 VST3 样本验证中英文类型查询、组合条件与排除条件。 |
+
+本机 macOS 15.5 的 66 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 含相同的 App 文件，双架构签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮增加 1,245 字节（0.030%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)

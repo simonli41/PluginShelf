@@ -3,6 +3,8 @@ import Foundation
 public enum PluginKind: String, CaseIterable, Codable, Sendable {
     case effect = "效果器", instrument = "乐器", midi = "MIDI 效果", mixed = "多用途", unknown = "未识别"
 
+    package static let mixedFilterKinds: [PluginKind] = [.effect, .instrument]
+
     var synonyms: [String] {
         switch self {
         case .effect: return ["fx", "effect", "效果"]
@@ -167,14 +169,18 @@ public struct CatalogQuery {
         let all = [p.name, p.bundleID, p.path, p.version, p.format.rawValue, item.vendor, item.family,
                    item.variant ?? "", item.kind.rawValue] + item.kind.synonyms + (p.metadata?.tags ?? [])
         return terms.allSatisfy { term in
-            let fields: [String]
+            var fields: [String]
             switch term.field {
             case "vendor", "厂家", "厂商":
                 if let brand = VendorCatalog.recognizedName(term.value) {
                     return (VendorCatalog.canonicalName(item.vendor) == brand) != term.negative
                 }
                 fields = [item.vendor]
-            case "type", "类型": fields = [item.kind.rawValue] + item.kind.synonyms
+            case "type", "类型":
+                fields = [item.kind.rawValue] + item.kind.synonyms
+                if item.kind == .mixed {
+                    fields += PluginKind.mixedFilterKinds.flatMap { [$0.rawValue] + $0.synonyms }
+                }
             case "format", "格式": fields = [p.format.rawValue]
             case "version", "版本": fields = [p.version, item.variant ?? ""]
             case "family", "产品": fields = [item.family]

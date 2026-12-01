@@ -76,3 +76,35 @@ import Testing
     #expect(reopened.visibleCatalog(in: catalog, families: families).map(\.id) == ["desk-vst3"])
     #expect(reopened.visibleCatalog.map(\.id) == ["desk-vst3"])
 }
+
+@MainActor @Test func typeSearchIncludesTheSameMixedPluginsAsTheTypeFilter() throws {
+    let suite = "test.PluginShelf.typeSearch." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let model = Model(defaults: defaults)
+    for (name, categories) in [("effect", ["Fx"]), ("instrument", ["Instrument"]), ("mixed", ["Fx", "Instrument"])] {
+        let metadata = CatalogMetadata(name: name, format: .vst3, info: [:], module: [
+            "Classes": [["Category": "Audio Module Class", "Sub Categories": categories]],
+        ], fileCreated: nil)
+        model.inventory.plugins.append(Plugin(path: name, name: name, format: .vst3, scope: "当前用户",
+            version: "1.0", bundleID: name, modified: Date(), link: false, metadata: metadata))
+    }
+
+    let cases: [(kind: PluginKind, query: String, expected: Set<String>)] = [
+        (.effect, "type:fx", ["effect", "mixed"]),
+        (.instrument, "类型:乐器", ["instrument", "mixed"]),
+        (.mixed, "type:hybrid", ["mixed"]),
+    ]
+    for sample in cases {
+        model.catalogFilter.kind = sample.kind
+        #expect(Set(model.visibleCatalog.map(\.id)) == sample.expected)
+        model.catalogFilter.kind = nil
+        model.query = sample.query
+        #expect(Set(model.visibleCatalog.map(\.id)) == sample.expected)
+        model.query = ""
+    }
+    model.query = "type:fx type:instrument"
+    #expect(model.visibleCatalog.map(\.id) == ["mixed"])
+    model.query = "-类型:效果器"
+    #expect(model.visibleCatalog.map(\.id) == ["instrument"])
+}
