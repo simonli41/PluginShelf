@@ -113,6 +113,18 @@ public struct ShelfSnapshot: Sendable {
     public func canRestore(_ entry: ArchiveEntry) -> Bool {
         !entry.isRestored && archived.contains { $0.origin?.entryID == entry.id }
     }
+
+    package func restorableEntryIDs(in batch: ArchiveBatch) -> Set<UUID> {
+        let requested = Set(batch.entries.lazy.filter { !$0.isRestored }.map(\.id))
+        guard !requested.isEmpty else { return [] }
+        var found: Set<UUID> = []
+        for item in archived {
+            guard let id = item.origin?.entryID, requested.contains(id) else { continue }
+            found.insert(id)
+            if found.count == requested.count { break }
+        }
+        return found
+    }
 }
 
 public struct OperationIssue: Identifiable, Sendable {

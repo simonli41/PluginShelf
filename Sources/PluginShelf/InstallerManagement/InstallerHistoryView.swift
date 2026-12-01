@@ -11,14 +11,14 @@ struct InstallerHistoryView: View {
     var body: some View {
         let batches = (model.snapshot?.history ?? []).sorted(using: sortOrder)
         let selected = batches.first { $0.id == model.selectedBatchID }
-        let restorable = selected?.entries.count(where: canRestore) ?? 0
+        let restorable = selected.flatMap { model.snapshot?.restorableEntryIDs(in: $0) } ?? []
         return GeometryReader { geometry in
             let inspectorWidth = min(270, max(220, geometry.size.width * 0.35))
             VStack(alignment: .leading, spacing: ShelfMetrics.gap) {
                 HStack(spacing: ShelfMetrics.gap) {
                     batchTable(batches)
                         .frame(minWidth: 0, maxWidth: .infinity)
-                    batchInspector(selected)
+                    batchInspector(selected, restorable: restorable)
                         .frame(width: inspectorWidth)
                 }
                 .frame(maxHeight: .infinity)
@@ -28,8 +28,8 @@ struct InstallerHistoryView: View {
                 InstallerFeedback()
                 HStack(spacing: 8) {
                     Text("\(batches.count) 批记录").shelfType(.label).foregroundStyle(colors.muted)
-                    if restorable > 0 {
-                        ShelfBadge(title: "可恢复 \(restorable)", fill: colors.secondaryContainer, ink: colors.onSecondaryContainer)
+                    if !restorable.isEmpty {
+                        ShelfBadge(title: "可恢复 \(restorable.count)", fill: colors.secondaryContainer, ink: colors.onSecondaryContainer)
                     }
                     Spacer()
                     Button("撤销本批", systemImage: "arrow.uturn.backward") {
@@ -37,7 +37,7 @@ struct InstallerHistoryView: View {
                     }
                     .buttonStyle(ShelfButtonStyle(.filled))
                     .help("将本批仍在归档中的项目恢复到「\(model.folderName)」")
-                    .disabled(restorable == 0 || model.busy != nil || model.snapshot?.journalWarning != nil)
+                    .disabled(restorable.isEmpty || model.busy != nil || model.snapshot?.journalWarning != nil)
                 }
                 .padding(.leading, 14).padding(.trailing, 7).padding(.vertical, 6)
                 .modifier(ShelfCard(toned: true))
@@ -86,7 +86,7 @@ struct InstallerHistoryView: View {
             .foregroundStyle(colors.rowInk(selected: batch.id == model.selectedBatchID, secondary: true))
     }
 
-    private func batchInspector(_ batch: ArchiveBatch?) -> some View {
+    private func batchInspector(_ batch: ArchiveBatch?, restorable: Set<UUID>) -> some View {
         InstallerInspectorPanel(title: "本批项目", symbol: "list.bullet.rectangle") {
             if let batch {
                 ScrollView {
@@ -99,7 +99,7 @@ struct InstallerHistoryView: View {
                                     Text(entry.archivedName).shelfType(.supporting).foregroundStyle(colors.muted)
                                         .lineLimit(2).truncationMode(.middle).help("归档名称")
                                 }
-                                Text(entry.isRestored ? "已恢复" : canRestore(entry) ? "在归档中" : "当前位置不可用")
+                                Text(entry.isRestored ? "已恢复" : restorable.contains(entry.id) ? "在归档中" : "当前位置不可用")
                                     .shelfType(.supporting).foregroundStyle(colors.muted)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -114,10 +114,6 @@ struct InstallerHistoryView: View {
                                 description: "在列表中选择一个批次以查看项目。")
             }
         }
-    }
-
-    private func canRestore(_ entry: ArchiveEntry) -> Bool {
-        model.snapshot?.canRestore(entry) == true
     }
 }
 

@@ -89,13 +89,18 @@ import Testing
     #expect(try fixture.contents("Synth.dmg", archived: true) == "version 1")
     #expect(try fixture.contents("Mapper.pkg") == "installer")
     let remaining = try await fixture.store.snapshot()
-    let entry = try #require(remaining.history.first?.entries.first { $0.originalName == "Synth.dmg" })
+    let batch = try #require(remaining.history.first)
+    let entry = try #require(batch.entries.first { $0.originalName == "Synth.dmg" })
     #expect(remaining.canRestore(entry))
+    #expect(remaining.restorableEntryIDs(in: batch) == [entry.id])
 
     try FileManager.default.removeItem(at: fixture.downloads.appendingPathComponent("Synth.dmg"))
     let retry = try await fixture.store.restore(batchID: batchID, entries: [entry.id])
     #expect(retry.count == 1 && retry.issues.isEmpty)
     #expect(try fixture.contents("Synth.dmg") == "version 1")
+    let afterRetry = try await fixture.store.snapshot()
+    let restoredBatch = try #require(afterRetry.history.first)
+    #expect(afterRetry.restorableEntryIDs(in: restoredBatch).isEmpty)
 }
 
 @Test func keepPersistsAndArchivingRejectsStaleOrStillWritingItems() async throws {
