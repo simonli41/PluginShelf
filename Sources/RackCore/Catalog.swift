@@ -70,7 +70,7 @@ public struct CatalogMetadata: Hashable, Codable, Sendable {
     }
 }
 
-private func clean(_ value: String?) -> String? {
+func clean(_ value: String?) -> String? {
     guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
     return value
 }

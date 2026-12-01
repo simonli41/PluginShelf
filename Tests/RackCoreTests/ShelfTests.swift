@@ -45,6 +45,33 @@ private final class Fixture {
     #expect(actual.plugins.allSatisfy { $0.name == "Delay" && $0.version == "1.2" })
 }
 
+@Test func scanFindsTheFirstNonemptyVersionString() throws {
+    let f = try Fixture()
+    let fixtures: [(name: String, format: Format, short: Any, build: Any, module: String?, expected: String)] = [
+        ("Release", .vst3, "2.4.1", "913", "3.7.7", "2.4.1"),
+        ("Build", .au, 22, "128", nil, "128"),
+        ("Blank Short", .vst3, " \n", "402", "3.7.7", "402"),
+        ("Module", .vst3, " ", false, " 3.2.1 ", "3.2.1"),
+        ("Unknown", .vst3, " ", 99, "\n", "—"),
+    ]
+    for fixture in fixtures {
+        let bundle = try f.plugin(fixture.name + "." + fixture.format.suffix, at: f.layout.root(fixture.format, user: true))
+        let contents = bundle.appendingPathComponent("Contents")
+        let info = ["CFBundleShortVersionString": fixture.short, "CFBundleVersion": fixture.build]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        if let version = fixture.module {
+            try JSONSerialization.data(withJSONObject: ["Version": version])
+                .write(to: contents.appendingPathComponent("moduleinfo.json"))
+        }
+    }
+
+    let rows = scan(f.layout).plugins
+    let versions = Dictionary(uniqueKeysWithValues: rows.map { ($0.name, $0.version) })
+    #expect(versions == Dictionary(uniqueKeysWithValues: fixtures.map { ($0.name, $0.expected) }))
+    #expect(rows.filter { CatalogItem($0).matches("version:128") }.map(\.name) == ["Build"])
+}
+
 @Test func reversibleBatchAndReinstallCollision() throws {
     let f = try Fixture(), p = try f.plugin(), vault = Vault(f.layout)
     let batch = try vault.stage([Candidate(p.path)])

@@ -145,9 +145,12 @@ public func scan(_ layout: Layout) -> Inventory {
                 let parentFolders = url.pathComponents.dropFirst(rootDepth).dropLast()
                 let metadata = CatalogMetadata(name: name, format: format, info: info, module: module,
                                                fileCreated: created, parentFolders: parentFolders)
+                let version = clean(info["CFBundleShortVersionString"] as? String)
+                    ?? clean(info["CFBundleVersion"] as? String)
+                    ?? clean(module["Version"] as? String) ?? "—"
                 result.plugins.append(Plugin(path: url.path, name: name,
                     format: format, scope: user ? "当前用户" : "全机",
-                    version: (info["CFBundleShortVersionString"] ?? info["CFBundleVersion"]) as? String ?? (module["Version"] as? String ?? "—"),
+                    version: version,
                     bundleID: info["CFBundleIdentifier"] as? String ?? "",
                     modified: Date(timeIntervalSince1970: Double(node.seconds) + Double(node.nanos) / 1e9), link: node.isLink, metadata: metadata))
             }

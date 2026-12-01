@@ -111,3 +111,13 @@
 用本机 Release 构建和 2,000 个合成条目对比。每种条件取九组各 12 次筛选耗时均值的中位数。格式与类型筛选由 12.601 毫秒降至 8.844 毫秒，叠加多条目系列筛选由 13.097 毫秒降至 9.311 毫秒，两组结果数一致。
 
 本机 macOS 15.5 的 64 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 含相同的 App 文件，双架构签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮缩小 641 字节（0.015%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+### 04:14 定时迭代
+
+核对开发分支、发布记录和仓库反馈。本轮基于 0.5.0 构建 18 的 `4c9e7d0`。 [上游提交](https://github.com/simonli41/PluginShelf/commit/4c9e7d0f14405df347dbf735d3ad805d95fc089e)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 短版本缺失时显示可读取的版本 | 短版本字段为空白或类型异常时，插件库会跳过构建号，版本列以及按版本检索可能漏掉信息。 | 依次读取短版本、构建号和 VST3 模块版本，跳过空白与非字符串。用 AU 和 VST3 临时样本覆盖优先级、无版本占位以及按构建号检索。 [Apple 短版本](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring) · [Apple 构建号](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion) · [Steinberg 模块信息](https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical%2BDocumentation/VST%2BModule%2BArchitecture/ModuleInfo-JSON.html) |
+
+本机 macOS 15.5 的 65 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 含相同的 App 文件，双架构签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮增加 569 字节（0.014%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
