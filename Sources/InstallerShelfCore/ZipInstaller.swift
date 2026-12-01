@@ -13,47 +13,54 @@ struct ZipInstaller {
     private static let maxDirectorySize: UInt64 = 4 * 1_024 * 1_024
 
     static func find(in directory: DiskDirectory, name: String, info: DiskInfo) -> ArchiveInstallerMatch? {
-        guard info.size >= endSize, let file = try? directory.openRegularFile(name, matching: info) else { return nil }
-        return try? ZipInstaller(file: file, size: UInt64(info.size)).findInstaller()
+        var best: ArchiveInstallerMatch?
+        let complete = visit(in: directory, name: name, info: info) { path, _, _ in
+            if best?.depth != 0, let match = ArchiveInstallerMatch.find(in: path),
+               best.map({ match.depth < $0.depth }) ?? true { best = match }
+        }
+        return complete ? best : nil
+    }
+
+    static func visit(in directory: DiskDirectory, name: String, info: DiskInfo,
+                      member: (String, Int64, Bool) -> Void) -> Bool {
+        guard info.size >= endSize, let file = try? directory.openRegularFile(name, matching: info) else { return false }
+        return (try? ZipInstaller(file: file, size: UInt64(info.size)).visitMembers(member)) == true
     }
 
     private let file: FileHandle
     private let size: UInt64
 
-    private func findInstaller() throws -> ArchiveInstallerMatch? {
+    private func visitMembers(_ member: (String, Int64, Bool) -> Void) throws -> Bool {
         // APPNOTE 4.3.12–4.3.16. Read a bounded central directory without opening its members.
         guard let directory = try centralDirectory(),
               directory.offset <= directory.endRecordOffset,
               directory.size <= directory.endRecordOffset - directory.offset,
               directory.size <= Self.maxDirectorySize,
               directory.count > 0, directory.count <= directory.size / UInt64(Self.entrySize),
-              let entries = try read(at: directory.offset, count: Int(directory.size)) else { return nil }
+              let entries = try read(at: directory.offset, count: Int(directory.size)) else { return false }
         var offset = 0
-        var best: ArchiveInstallerMatch?
         for _ in 0..<directory.count {
             guard offset + Self.entrySize <= entries.count,
-                  entries.u32(offset) == 0x02014b50 else { return nil }
+                  entries.u32(offset) == 0x02014b50 else { return false }
 
             let nameLength = Int(entries.u16(offset + 28))
             let nameStart = offset + Self.entrySize
             let nameEnd = nameStart + nameLength
             let next = nameEnd + Int(entries.u16(offset + 30)) + Int(entries.u16(offset + 32))
-            guard next <= entries.count else { return nil }
+            guard next <= entries.count else { return false }
 
             let flags = entries.u16(offset + 8)
             let attributes = entries.u32(offset + 38)
             let fileType = (attributes >> 16) & 0xf000
             if entries.u32(offset + 24) > 0, entries.u16(offset + 34) == 0,
                flags & (1 << 13) == 0, attributes & 0x10 == 0,
-               fileType == 0 || fileType == 0x8000, best?.depth != 0 {
+               fileType == 0 || fileType == 0x8000 {
                 let name = String(decoding: entries[nameStart..<nameEnd], as: UTF8.self)
-                if let match = ArchiveInstallerMatch.find(in: name), best.map({ match.depth < $0.depth }) ?? true {
-                    best = match
-                }
+                member(name, Int64(entries.u32(offset + 24)), flags & 1 != 0)
             }
             offset = next
         }
-        return best
+        return true
     }
 
     private func centralDirectory() throws -> Directory? {

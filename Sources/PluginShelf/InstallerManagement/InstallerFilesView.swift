@@ -11,7 +11,8 @@ struct InstallerFilesView: View {
     let page: ShelfPage
 
     var body: some View {
-        let items = model.visibleItems
+        let rows = model.visibleRows
+        let items = rows.map(\.item)
         let selected = items.first { $0.id == model.selectedItemID }
         GeometryReader { geometry in
             let inspectorWidth = min(270, max(220, geometry.size.width * 0.35))
@@ -19,7 +20,7 @@ struct InstallerFilesView: View {
             VStack(alignment: .leading, spacing: ShelfMetrics.gap) {
                 commandBar
                 HStack(spacing: ShelfMetrics.gap) {
-                    fileTable(items, compact: tableWidth < 470)
+                    fileTable(rows, compact: tableWidth < 470)
                         .frame(minWidth: 0, maxWidth: .infinity)
                     if showInspector {
                         InstallerFileInspector(item: selected, page: page, compact: inspectorWidth < 240)
@@ -87,9 +88,9 @@ struct InstallerFilesView: View {
                             .fixedSize()
                     }
                 }
-                ShelfMenu(title: model.order.rawValue, symbol: "arrow.up.arrow.down") {
+                ShelfMenu(title: model.order.rawValue, symbol: model.fileSort.order == .forward ? "arrow.up" : "arrow.down") {
                     Picker("排序", selection: $model.order) {
-                        ForEach(ShelfOrder.allCases, id: \.self) { Text($0.rawValue) }
+                        ForEach(ShelfOrder.allCases.filter { $0 != .checked || showsChecks }, id: \.self) { Text($0.rawValue) }
                     }
                 }
                 .fixedSize()
@@ -119,11 +120,12 @@ struct InstallerFilesView: View {
         return scope.rawValue
     }
 
-    private func fileTable(_ items: [InstallerItem], compact: Bool) -> some View {
-        Table(items, selection: $model.selectedItemID) {
+    private func fileTable(_ rows: [InstallerFileRow], compact: Bool) -> some View {
+        Table(rows, selection: $model.selectedItemID, sortOrder: $model.fileSort.tableSortOrder) {
             if showsChecks {
-                TableColumn(Text("勾选").shelfType(.label)) { item in
-                    Toggle("归档 \(item.name)", isOn: Binding(get: { model.isChecked(item) },
+                TableColumn(Text("勾选").shelfType(.label), sortUsing: ShelfOrder.checked.comparator) { row in
+                    let item = row.item
+                    Toggle("归档 \(item.name)", isOn: Binding(get: { row.isChecked },
                         set: { model.setChecked($0, for: item) }))
                         .labelsHidden()
                         .toggleStyle(.checkbox)
@@ -131,30 +133,47 @@ struct InstallerFilesView: View {
                         .disabled(model.busy != nil)
                         .help(model.isChecked(item) ? "取消勾选" : "勾选以归档")
                 }
-                .width(42)
+                .width(57)
             }
-            TableColumn(Text("名称").shelfType(.label)) { item in
+            TableColumn(Text("名称").shelfType(.label), sortUsing: ShelfOrder.name.comparator) { row in
+                let item = row.item
                 let style = colors.kind(item.kind)
                 HStack(spacing: 9) {
                     ShelfSymbol(name: item.kind.symbol, fill: style.fill, ink: style.ink, size: 28)
-                    Text(item.name).shelfType(.control)
-                        .lineLimit(1).truncationMode(.middle)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.name).shelfType(.control)
+                            .lineLimit(1).truncationMode(.middle)
+                        let audio = model.audioResult(item, on: page)
+                        if audio.verdict == .confirmed || audio.verdict == .possible {
+                            Label(audio.verdict == .confirmed ? "音频插件" : "疑似插件",
+                                  systemImage: audio.verdict == .confirmed ? "waveform" : "questionmark.circle")
+                                .shelfType(.supporting)
+                                .foregroundStyle(colors.rowInk(selected: item.id == model.selectedItemID, secondary: true))
+                                .help(audio.verdict.rawValue + " · " + audio.formats.joined(separator: "、"))
+                        }
+                    }
+                }
+                .task(id: AudioRequest(item: item.id, page: page, generation: model.audioGeneration)) {
+                    await model.checkAudio(item, on: page)
                 }
                 .padding(.vertical, 2)
                 .help(item.name)
                 .modifier(ShelfRowSelection(selected: item.id == model.selectedItemID))
             }
             .width(min: 125, ideal: compact ? 175 : 325)
-            TableColumn(Text("格式").shelfType(.label)) { item in
+            TableColumn(Text("格式").shelfType(.label), sortUsing: ShelfOrder.format.comparator) { row in
+                let item = row.item
                 rowValue(item.format, item)
             }
             .width(min: 49, ideal: 60)
             if !compact {
-                TableColumn(Text("大小").shelfType(.label)) { item in
+                TableColumn(Text("大小").shelfType(.label), sortUsing: ShelfOrder.largest.comparator) { row in
+                    let item = row.item
                     rowValue(item.displaySize, item)
                 }
                 .width(min: 57, ideal: 72)
-                TableColumn(Text("修改日期").shelfType(.label)) { item in
+                TableColumn(Text("修改日期").shelfType(.label), sortUsing: ShelfOrder.recent.comparator) { row in
+                    let item = row.item
                     rowValue(item.displayDate, item)
                 }
                 .width(min: 80, ideal: 96)
@@ -164,11 +183,11 @@ struct InstallerFilesView: View {
         .alternatingRowBackgrounds(.disabled)
         .scrollContentBackground(.hidden)
         .overlay {
-            if items.isEmpty { emptyState }
+            if rows.isEmpty { emptyState }
         }
         .modifier(ShelfCard())
         .contextMenu(forSelectionType: String.self) { ids in
-            if let item = items.first(where: { ids.contains($0.id) }) {
+            if let item = rows.first(where: { ids.contains($0.id) })?.item {
                 Button("在 Finder 中显示") { model.reveal(item, on: page) }
                 Button("复制路径") { model.copyPath(item, on: page) }
                 if page == .inbox {
@@ -182,7 +201,7 @@ struct InstallerFilesView: View {
                 }
             }
         } primaryAction: { ids in
-            if let item = items.first(where: { ids.contains($0.id) }) { model.reveal(item, on: page) }
+            if let item = rows.first(where: { ids.contains($0.id) })?.item { model.reveal(item, on: page) }
         }
     }
 
@@ -275,6 +294,12 @@ struct InstallerFilesView: View {
     }
 }
 
+private struct AudioRequest: Hashable {
+    let item: String
+    let page: ShelfPage
+    let generation: Int
+}
+
 private struct InstallerFileInspector: View {
     @EnvironmentObject private var model: ShelfModel
     @Environment(\.shelfColors) private var colors
@@ -321,6 +346,7 @@ private struct InstallerFileInspector: View {
                     }
                 }
             }
+            audioDetails(item)
             VStack(alignment: .leading, spacing: 9) {
                 if page == .inbox { attribute("识别依据", item.matchText) }
                 if let origin = item.origin {
@@ -360,6 +386,42 @@ private struct InstallerFileInspector: View {
                     .disabled(model.busy != nil || model.snapshot?.journalWarning != nil)
                 }
             }
+        }
+    }
+
+    private func audioDetails(_ item: InstallerItem) -> some View {
+        let audio = model.audioResult(item, on: page)
+        let checking = model.isCheckingAudio(item, on: page)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "waveform")
+                Text(checking ? "正在检查音频插件…" : audio.verdict.rawValue)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .shelfType(.control).foregroundStyle(colors.ink)
+            if !audio.formats.isEmpty {
+                Text(audio.formats.joined(separator: " · "))
+                    .shelfType(.label).foregroundStyle(colors.onPrimaryContainer)
+            }
+            if !checking {
+                ForEach(Array(audio.evidence.enumerated()), id: \.offset) { _, line in
+                    Text(line).shelfType(.supporting).foregroundStyle(colors.muted)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+            }
+            if item.isDiskImage || audio.hasEmbeddedDiskImage {
+                Button(item.isDiskImage ? "检查映像内容" : "检查内部映像", systemImage: "opticaldisc") {
+                    Task { await model.checkAudio(item, on: page, includingDiskImage: true) }
+                }
+                .buttonStyle(ShelfButtonStyle(.outlined, compact: true))
+                .disabled(checking)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(11)
+        .modifier(ShelfCard(radius: ShelfMetrics.insetRadius))
+        .task(id: AudioRequest(item: item.id, page: page, generation: model.audioGeneration)) {
+            await model.checkAudio(item, on: page)
         }
     }
 
@@ -413,6 +475,7 @@ private extension InstallerKind {
         case .package: return "安装程序包"
         case .folder: return "安装文件夹"
         case .application: return "macOS 应用"
+        case .pluginBundle: return "音频插件包"
         case .compressed: return "压缩包或映像"
         case .other: return "文件"
         }
@@ -424,6 +487,7 @@ private extension InstallerKind {
         case .package: return "shippingbox"
         case .folder: return "folder"
         case .application: return "app"
+        case .pluginBundle: return "waveform"
         case .compressed: return "doc.zipper"
         case .other: return "doc"
         }
@@ -440,6 +504,7 @@ private extension InstallerItem {
         case .containsInstaller(let path, _): return "包含 " + path
         case .fileExtension: return "." + format.lowercased()
         case .reviewArchive: return "." + format.lowercased() + "，请确认内容"
+        case .reviewPluginBundle: return "可手动安装的插件包"
         case .existingArchiveItem: return "已归档"
         }
     }
@@ -448,7 +513,7 @@ private extension InstallerItem {
 private extension ShelfColors {
     func kind(_ kind: InstallerKind) -> (fill: Color, ink: Color) {
         switch kind {
-        case .diskImage, .application: return (secondaryContainer, onSecondaryContainer)
+        case .diskImage, .application, .pluginBundle: return (secondaryContainer, onSecondaryContainer)
         case .package, .folder: return (primaryContainer, onPrimaryContainer)
         case .compressed: return (roseContainer, onRoseContainer)
         case .other: return (containerHigh, muted)

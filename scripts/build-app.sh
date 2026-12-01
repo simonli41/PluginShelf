@@ -10,7 +10,7 @@ build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
 bundle="$build_dir/PluginShelf.app"
 output="${DIST_DIR:-dist}"
-mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$build_dir/PluginShelf.iconset" "$output"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$output"
 read -r -a architectures <<< "${BUILD_ARCHS:-arm64 x86_64}"
 archive=PluginShelf-universal.zip
 if [[ "${#architectures[@]}" -eq 1 ]]; then
@@ -32,8 +32,7 @@ done
 lipo -create "${bins[@]}" -output "$bundle/Contents/MacOS/PluginShelf"
 cp Resources/Info.plist "$bundle/Contents/Info.plist"
 cp Resources/InstallerShelf-LICENSE.txt "$bundle/Contents/Resources/InstallerShelf-LICENSE.txt"
-swift scripts/icon.swift "$build_dir/PluginShelf.iconset"
-iconutil -c icns "$build_dir/PluginShelf.iconset" -o "$bundle/Contents/Resources/PluginShelf.icns"
+cp Resources/PluginShelf.icns "$bundle/Contents/Resources/PluginShelf.icns"
 codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime --entitlements Resources/Automation.entitlements "$bundle"
 codesign --verify --strict --all-architectures "$bundle"
 ditto -c -k --keepParent "$bundle" "$build_dir/$archive"

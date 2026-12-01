@@ -1,19 +1,19 @@
 import Foundation
 
 public enum InstallerKind: String, Sendable {
-    case diskImage, package, folder, application, compressed, other
+    case diskImage, package, folder, application, pluginBundle, compressed, other
 }
 
 public enum MatchReason: Equatable, Sendable {
     case fileExtension
     case containsInstaller(String, needsReview: Bool)
-    case reviewArchive
+    case reviewArchive, reviewPluginBundle
     case existingArchiveItem
 
     public var needsReview: Bool {
         switch self {
         case .containsInstaller(_, let needsReview): return needsReview
-        case .reviewArchive: return true
+        case .reviewArchive, .reviewPluginBundle: return true
         default: return false
         }
     }

@@ -22,19 +22,6 @@ import Testing
     }
 }
 
-@MainActor @Test func appearanceOverridesNativeThemeAndReturnsToSystem() {
-    let app = NSApplication.shared
-    let previous = app.appearance
-    defer { app.appearance = previous }
-
-    ShelfAppearance.dark.apply()
-    #expect(app.appearance?.name == .darkAqua && ShelfAppearance.dark.colorScheme == .dark)
-    ShelfAppearance.light.apply()
-    #expect(app.appearance?.name == .aqua && ShelfAppearance.light.colorScheme == .light)
-    ShelfAppearance.system.apply()
-    #expect(app.appearance == nil && ShelfAppearance.system.colorScheme == nil)
-}
-
 @MainActor
 private func settle(_ model: Model) async throws {
     let deadline = Date().addingTimeInterval(15)

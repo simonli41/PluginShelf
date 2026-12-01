@@ -33,8 +33,7 @@ struct PluginShelfApp: App {
         Window("PluginShelf", id: "main") {
             MainView(appearance: $appearance).environmentObject(model).environmentObject(installers)
                 .frame(minWidth: 890, minHeight: 560)
-                .preferredColorScheme(appearance.colorScheme)
-                .onChange(of: appearance, initial: true) { _, value in value.apply() }
+                .shelfAppearance(appearance)
                 .task { if !model.inventoryReady { model.start() } }
         }
         .defaultSize(width: 1280, height: 760)

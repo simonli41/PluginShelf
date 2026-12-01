@@ -6,9 +6,19 @@ import Foundation
 enum NativeArchiveInstaller {
     static func find(in directory: DiskDirectory, name: String, info: DiskInfo,
                      format: CompressedInstallerFormat) -> ArchiveInstallerMatch? {
+        var match: ArchiveInstallerMatch?
+        _ = visit(in: directory, name: name, info: info, format: format) { path, _, _ in
+            match = ArchiveInstallerMatch.find(in: path)
+            return match == nil
+        }
+        return match
+    }
+
+    static func visit(in directory: DiskDirectory, name: String, info: DiskInfo, format: CompressedInstallerFormat,
+                      member: (String, Int64, Bool) -> Bool) -> Bool {
         guard let file = try? directory.openRegularFile(name, matching: info),
               format != .rar || RARArchiveHeader.canRead(file),
-              let reader = archive_read_new() else { return nil }
+              let reader = archive_read_new() else { return false }
 
         let locale = newlocale(LC_CTYPE_MASK, "en_US.UTF-8", nil)
         let previousLocale = locale.flatMap { uselocale($0) }
@@ -24,7 +34,7 @@ enum NativeArchiveInstaller {
               archive_read_set_seek_callback(reader, { _, context, displacement, whence in
                   guard let context else { return Int64(ARCHIVE_FATAL) }
                   return Unmanaged<ArchiveInput>.fromOpaque(context).takeUnretainedValue().seek(displacement, whence: whence)
-              }) == ARCHIVE_OK else { return nil }
+              }) == ARCHIVE_OK else { return false }
 
         let context = Unmanaged.passUnretained(input).toOpaque()
         guard archive_read_open2(reader, context, nil, { _, context, buffer in
@@ -33,23 +43,23 @@ enum NativeArchiveInstaller {
         }, { _, context, count in
             guard let context else { return 0 }
             return Unmanaged<ArchiveInput>.fromOpaque(context).takeUnretainedValue().skip(count)
-        }, nil) == ARCHIVE_OK else { return nil }
+        }, nil) == ARCHIVE_OK else { return false }
 
-        // Stop at the first identifiable member. No member is written to disk.
         for _ in 0..<20_000 {
-            guard input.hasTime else { return nil }
+            guard input.hasTime else { return false }
             var entry: OpaquePointer?
             let status = archive_read_next_header(reader, &entry)
-            guard (status == ARCHIVE_OK || status == ARCHIVE_WARN), let entry else { return nil }
+            if status == ARCHIVE_EOF { return true }
+            guard (status == ARCHIVE_OK || status == ARCHIVE_WARN), let entry else { return false }
             if archive_entry_filetype(entry) == S_IFREG, archive_entry_size(entry) > 0,
                archive_entry_hardlink(entry) == nil,
                let pathname = archive_entry_pathname_utf8(entry) ?? archive_entry_pathname(entry),
                let name = String(validatingUTF8: pathname),
-               let match = ArchiveInstallerMatch.find(in: name) {
-                return match
+               !member(name, archive_entry_size(entry), archive_entry_is_encrypted(entry) == 1) {
+                return false
             }
         }
-        return nil
+        return false
     }
 
     private static func register(_ format: CompressedInstallerFormat, with reader: OpaquePointer) -> Bool {
