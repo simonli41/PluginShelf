@@ -59,3 +59,13 @@
 本机 macOS 15.5 的 59 项测试全部通过，包含原生窗口、自选目录与恢复区锁回归，默认并行配置也通过。ZIP 和 PKG 包含相同的 App 文件，双架构签名通过，Apple Silicon 与 Rosetta 只读自检输出均与上游一致。同工具链的通用 ZIP 相对构建 17 上游增加 20,718 字节（0.51%），包含本轮与此前独立分支改进，无新增运行时依赖。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
 
 本轮 GitHub 的两次通用打包都在运行器接单前取消。独立分支改用 GitHub 提供的 Intel macOS 15 运行器执行通用打包和 macOS 15 验证，macOS 27 继续在 Apple Silicon 上验证。核对 YAML 后重新触发了检查。 [原检查](https://github.com/simonli41/PluginShelf/actions/runs/46693109463) · [GitHub 托管运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+
+### 01:44 定时迭代
+
+同步 `codex/0.5.0-plugin-recognition` 的 `4c9e7d0`，纳入 0.5.0 构建 18 的「音频插件」筛选及识别结果归档。沿用该版本区分普通安装包与插件勾选的规则，并接回独立分支的批量更新。 [上游提交](https://github.com/simonli41/PluginShelf/commit/4c9e7d0f14405df347dbf735d3ad805d95fc089e)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 安装包表格和底栏共用筛选结果 | 搜索、勾选或后台识别更新界面时，表格和底栏各自计算并排序同一份安装包列表。 | 表格、勾选提示和底栏计数共用同一批行。普通与音频插件的批量勾选各一次发布状态。空结果或仅保留项时跳过更新。回归测试覆盖普通包、已确认插件、筛选后归档与保留项。 |
+
+本机 macOS 15.5 的 61 项测试全部通过，包含原生窗口、识别结果归档和临时样本恢复。默认并行配置也通过。通用 ZIP 和 PKG 包含相同的 App 文件，双架构签名通过。Apple Silicon 和 Rosetta 的只读自检与上游一致。同工具链的通用 ZIP 相对构建 18 上游增加 15,971 字节（0.39%），包含本轮与此前独立分支改进，无新增运行时依赖。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)

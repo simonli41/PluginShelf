@@ -42,6 +42,9 @@ struct PluginRecognitionSheet: View {
                         ProgressView(value: Double(report.completed), total: Double(max(1, report.total)))
                     }
                 }
+                if report.pendingDownloads > 0 {
+                    Text("已跳过 \(report.pendingDownloads) 项尚未完成的下载").shelfType(.supporting).foregroundStyle(colors.muted)
+                }
                 if let warning = report.archiveWarning {
                     Label(warning, systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(colors.error)
@@ -56,9 +59,16 @@ struct PluginRecognitionSheet: View {
             } else {
                 List(entries) { entry in
                     HStack(alignment: .top, spacing: 12) {
+                        if entry.canSelect {
+                            Toggle("选择 \(entry.item.name)", isOn: Binding(
+                                get: { model.isPluginSelected(entry.item) },
+                                set: { model.setPluginSelected($0, for: entry.item) }))
+                                .toggleStyle(.checkbox).labelsHidden()
+                                .accessibilityLabel("选择 \(entry.item.name)")
+                        }
                         VStack(alignment: .leading, spacing: 4) {
                             Text(entry.item.name).shelfType(.control).lineLimit(1).truncationMode(.middle).help(entry.url.path)
-                            let location = entry.page == .archive ? "已归档" : model.folderName
+                            let location = entry.page == .archive ? "已归档" : entry.item.isRetained ? model.folderName + " · 已保留" : model.folderName
                             Text(([location] + entry.inspection.formats).joined(separator: " · "))
                                 .shelfType(.label).foregroundStyle(colors.primary)
                             ForEach(entry.inspection.evidence, id: \.self) { reason in
@@ -78,18 +88,27 @@ struct PluginRecognitionSheet: View {
                 }
                 .shelfList()
             }
-            HStack {
-                if report.pendingDownloads > 0 {
-                    Text("已跳过 \(report.pendingDownloads) 项尚未完成的下载")
-                        .shelfType(.supporting).foregroundStyle(colors.muted)
+            HStack(spacing: 8) {
+                let selected = model.selectedPlugins(in: report).count
+                let eligible = entries.filter(\.canSelect)
+                if group == .confirmed && !eligible.isEmpty {
+                    let all = eligible.allSatisfy { model.isPluginSelected($0.item) }
+                    Button(all ? "取消全选已确认" : "全选已确认") {
+                        model.togglePluginSelection(eligible.map(\.item))
+                    }.buttonStyle(ShelfButtonStyle(.outlined, compact: true))
                 }
+                Text("已选 \(selected) 项").shelfType(.label).foregroundStyle(colors.muted)
                 Spacer()
                 if report.isRunning {
                     Button("停止识别") { model.stopPluginRecognition() }
                         .buttonStyle(ShelfButtonStyle(.outlined)).disabled(report.phase == .stopping)
                 } else {
-                    Button("完成") { dismiss() }.buttonStyle(ShelfButtonStyle(.filled))
-                        .keyboardShortcut(.defaultAction)
+                    Button("完成") { dismiss() }.buttonStyle(ShelfButtonStyle(.quiet))
+                        .keyboardShortcut(.cancelAction)
+                    Button(selected == 0 ? "归档所选" : "归档所选 \(selected) 项", systemImage: "archivebox") {
+                        model.archivePlugins(in: report)
+                    }
+                    .buttonStyle(ShelfButtonStyle(.filled)).disabled(selected == 0 || !model.canArchive)
                 }
             }
         }

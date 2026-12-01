@@ -14,6 +14,9 @@ public final class PluginRecognitionReport: ObservableObject, Identifiable {
         public let page: ShelfPage
         public let inspection: AudioPluginInspection
         public var id: URL { url }
+        public var canSelect: Bool {
+            page == .inbox && !item.isRetained && (inspection.verdict == .confirmed || inspection.verdict == .possible)
+        }
     }
 
     public let id = UUID()

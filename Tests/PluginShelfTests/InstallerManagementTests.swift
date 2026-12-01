@@ -162,10 +162,17 @@ import Testing
         try await settleInstallers(installers)
         let report = try #require(installers.recognitionReport)
         #expect(report.groups[.confirmed]?.count == 2 && report.groups[.possible]?.count == 1)
+        let desk = try #require(report.groups[.confirmed]?.first { $0.item.name == effects.name })
+        installers.setPluginSelected(true, for: desk.item)
         try await render(PluginRecognitionSheet(report: report), defaults: defaults,
                          in: previews.appendingPathComponent("plugin-recognition.png"),
                          width: 650, height: 465, installers: installers)
         installers.recognitionReport = nil
+        installers.page = .inbox
+        installers.chooseCategory(.audioPlugins)
+        installers.dismissNotice()
+        installers.selectedItemID = desk.item.id
+        try await capture("audio-selection", compact: true)
         let custom = root.appendingPathComponent("音频制作/插件安装包", isDirectory: true)
         try fm.createDirectory(at: custom, withIntermediateDirectories: true)
         try fm.copyItem(at: downloads.appendingPathComponent(effects.name), to: custom.appendingPathComponent(effects.name))

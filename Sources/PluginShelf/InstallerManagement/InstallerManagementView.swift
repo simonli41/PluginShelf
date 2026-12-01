@@ -11,11 +11,11 @@ struct InstallerManagementView: View {
                 ShelfChoices(selection: $model.page, label: "安装包页面",
                              choices: ShelfPage.allCases.map { ($0.rawValue, $0) })
                 Spacer(minLength: 8)
-                Button("一键识别插件安装包", systemImage: "waveform") {
+                Button(model.activeRecognition == nil ? "一键识别插件安装包" : "查看识别进度", systemImage: "waveform") {
                     model.startPluginRecognition()
                 }
                 .buttonStyle(ShelfButtonStyle(.filled))
-                .disabled(model.busy != nil)
+                .disabled(model.busy != nil && model.activeRecognition == nil)
                 .help("检查管理目录与归档中的所有安装包，包含磁盘映像")
             }
             HStack(spacing: 8) {
@@ -51,9 +51,12 @@ struct InstallerManagementView: View {
             }
         }
         .task { model.start() }
-        .sheet(item: $model.recognitionReport, onDismiss: model.stopPluginRecognition) { report in
+        .sheet(item: $model.recognitionReport) { report in
             PluginRecognitionSheet(report: report)
                 .environmentObject(model)
+                .onDisappear {
+                    if model.activeRecognition === report { model.stopPluginRecognition() }
+                }
         }
         .sheet(item: $model.presentedIssues) { notice in
             InstallerIssueSheet(notice: notice)
