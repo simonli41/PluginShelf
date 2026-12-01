@@ -15,6 +15,10 @@ struct InstallerStorageWarning: View {
         } else if case let .unavailable(reason) = snapshot.availability {
             title = "归档文件夹不可用"
             message = reason
+        } else if case .absent = snapshot.availability,
+                  snapshot.history.contains(where: { batch in batch.entries.contains { !$0.isRestored } }) {
+            title = "找不到归档文件夹"
+            message = "若已移走「\(ShelfLocations.archiveName)」，将它移回管理目录后刷新。"
         } else {
             return nil
         }
