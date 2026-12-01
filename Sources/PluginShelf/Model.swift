@@ -117,6 +117,7 @@ final class Model: ObservableObject {
         receiptScanID = nil
         receiptTask?.cancel(); receiptTask = nil; scanningReceipts = false
         detailsTask?.cancel(); selectedPackage = nil; details = PackageDetails(); packageSelection = []
+        receiptDates = [:]
         receipts = []; receiptReady = false; receiptWarnings = []
         run("正在扫描插件目录") { [layout] in
             let inventory = await Task.detached { scan(layout) }.value

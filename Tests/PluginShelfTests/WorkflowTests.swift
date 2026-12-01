@@ -79,8 +79,16 @@ private func settle(_ model: Model) async throws {
     }
     model.record()
     let baselineData = try Data(contentsOf: baselineURL)
+    let datedPlugin = try #require(model.catalog.first)
+    model.receiptDates = [datedPlugin.id: Date(timeIntervalSince1970: 100)]
+    model.catalogFilter.receiptOnly = true
+    #expect(model.visibleCatalog.map(\.id) == [datedPlugin.id])
     model.refresh()
     #expect(!model.canExportSnapshot && !model.canRecordSnapshot)
+    #expect(model.visibleCatalog.isEmpty)
+    let refreshingPlugin = try #require(model.catalog.first { $0.id == datedPlugin.id })
+    #expect(refreshingPlugin.receiptDate == nil && refreshingPlugin.date == datedPlugin.plugin.metadata?.fileCreated)
+    model.catalogFilter.receiptOnly = false
     model.record()
     #expect(try Data(contentsOf: baselineURL) == baselineData)
     try await settle(model)

@@ -131,3 +131,13 @@
 | 类型查询纳入多用途插件 | 在插件库输入 `type:fx` 或 `类型:乐器` 时，旧版会漏掉类型菜单已纳入的多用途插件。 | 搜索与类型菜单共用多用途的分类规则。使用效果器、乐器和多用途 VST3 样本验证中英文类型查询、组合条件与排除条件。 |
 
 本机 macOS 15.5 的 66 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 含相同的 App 文件，双架构签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮增加 1,245 字节（0.030%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+### 05:14 定时迭代
+
+核对开发分支、发布记录和仓库反馈。本轮基于 0.5.0 构建 18 的 `4c9e7d0`。 [上游提交](https://github.com/simonli41/PluginShelf/commit/4c9e7d0f14405df347dbf735d3ad805d95fc089e)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 刷新插件库时更新安装日期依据 | 刷新开始后清除了上一轮收据列表，日期列和仅收据日期筛选仍可能采用旧日期索引。 | 同时清理收据日期，在重扫期间使用可用的文件创建时间。收据扫描成功后恢复使用新收据日期。插件库流程测试覆盖刷新前后仅收据筛选及日期回退。 |
+
+本机 macOS 15.5 的 66 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 含相同的 App 文件，双架构签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 实测较上一轮增加 2 字节。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
