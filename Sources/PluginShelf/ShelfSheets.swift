@@ -304,11 +304,13 @@ private struct ShelfFormField: View {
                 .shelfType(.body).textFieldStyle(.plain).foregroundStyle(colors.ink)
                 .focused($focused).accessibilityLabel(title)
                 .padding(.horizontal, 12).frame(height: ShelfMetrics.actionHeight)
-                .background {
-                    let shape = RoundedRectangle(cornerRadius: ShelfMetrics.insetRadius)
-                    shape.fill(colors.container)
-                    shape.strokeBorder(focused ? colors.primary : colors.controlOutline,
-                                       lineWidth: focused ? ShelfMetrics.focusedBorderWidth : colors.controlBorderWidth)
+                .shelfGlass(in: RoundedRectangle(cornerRadius: ShelfMetrics.insetRadius))
+                .overlay {
+                    if focused {
+                        RoundedRectangle(cornerRadius: ShelfMetrics.insetRadius)
+                            .strokeBorder(colors.primary, lineWidth: ShelfMetrics.focusedBorderWidth)
+                            .allowsHitTesting(false)
+                    }
                 }
         }
         .onAppear { if initiallyFocused { focused = true } }

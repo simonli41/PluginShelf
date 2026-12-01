@@ -4,10 +4,26 @@ import UniformTypeIdentifiers
 import RackCore
 
 enum Page: String, CaseIterable {
-    case library = "插件库", receipts = "安装收据", vault = "恢复区", snapshots = "清单对比"
+    case library = "插件库", receipts = "安装收据", installers = "安装包", vault = "恢复区", snapshots = "清单对比"
+
     var symbol: String {
-        switch self { case .library: return "slider.vertical.3"; case .receipts: return "doc.text.magnifyingglass"
-        case .vault: return "archivebox"; case .snapshots: return "square.stack.3d.up" }
+        switch self {
+        case .library: return "waveform"
+        case .receipts: return "doc.text.magnifyingglass"
+        case .installers: return "shippingbox"
+        case .vault: return "arrow.counterclockwise.circle"
+        case .snapshots: return "square.stack.3d.up"
+        }
+    }
+
+    var wavePhase: Double {
+        switch self {
+        case .library: return 0
+        case .receipts: return 0.8
+        case .installers: return 1.6
+        case .vault: return 2.4
+        case .snapshots: return 3.2
+        }
     }
 }
 struct Plan: Identifiable {

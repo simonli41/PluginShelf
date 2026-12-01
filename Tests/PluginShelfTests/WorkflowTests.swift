@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 import SwiftUI
+import InstallerShelfCore
+import InstallerShelfWorkflow
 import Testing
 @testable import RackCore
 @testable import PluginShelf
@@ -144,22 +146,95 @@ private func renderLibraryPreviews(from model: Model, defaults: UserDefaults, di
 
 @MainActor
 private func render<Content: View>(_ content: Content, defaults: UserDefaults, in location: URL, dark: Bool = false,
-                                  width: CGFloat = 1280, height: CGFloat = 740) async throws {
+                                  width: CGFloat = 1280, height: CGFloat = 740, installers: ShelfModel? = nil) async throws {
     _ = NSApplication.shared
-    let host = NSHostingView(rootView: content.defaultAppStorage(defaults)
+    let host = NSHostingView(rootView: content.environmentObject(installers ?? ShelfModel()).defaultAppStorage(defaults)
         .environment(\.controlActiveState, .key)
         .environment(\.locale, Locale(identifier: "zh_CN")))
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
-                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     window.title = "PluginShelf"
     window.contentView = host
+    NSApp.setActivationPolicy(.regular)
+    NSApp.activate()
     window.makeKeyAndOrderFront(nil)
     defer { window.orderOut(nil) }
     try await Task.sleep(nanoseconds: 650_000_000)
     host.layoutSubtreeIfNeeded()
-    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-    host.cacheDisplay(in: host.bounds, to: bitmap)
+    let frame = try #require(host.superview)
+    let bitmap = try #require(frame.bitmapImageRepForCachingDisplay(in: frame.bounds))
+    frame.cacheDisplay(in: frame.bounds, to: bitmap)
     let data = try #require(bitmap.representation(using: .png, properties: [:]))
     try data.write(to: location)
+}
+
+@MainActor @Test func installerWorkspaceReadsExistingJournalAndRestoresVisibleSelection() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let downloads = root.appendingPathComponent("Downloads")
+    let locations = ShelfLocations(downloads: downloads, stateDirectory: root.appendingPathComponent("InstallerShelf"))
+    try fm.createDirectory(at: downloads, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    for name in ["Aurora Synth.dmg", "Copper Tools.pkg", "Harbor Strings.dmg", "Studio Sounds.iso"] {
+        try Data(name.utf8).write(to: downloads.appendingPathComponent(name))
+    }
+
+    // Seed a batch and a retained identity through the standalone application's store.
+    let oldStore = ShelfStore(locations: locations)
+    let original = try await oldStore.snapshot()
+    let oldItem = try #require(original.downloads.first { $0.name == "Aurora Synth.dmg" })
+    let kept = try #require(original.downloads.first { $0.name == "Harbor Strings.dmg" })
+    let oldBatch = try #require(try await oldStore.archive([oldItem]).batchID)
+    try await oldStore.setRetained(true, item: kept)
+
+    let installers = ShelfModel(store: ShelfStore(locations: locations))
+    #expect(installers.snapshot == nil)
+    installers.start()
+    try await settleInstaller(installers)
+    #expect(installers.count(in: .kept) == 1 && installers.count(in: .review) == 1)
+    #expect(installers.checkedItems.map(\.name) == ["Copper Tools.pkg"])
+
+    let previews = ProcessInfo.processInfo.environment["PLUGIN_SHELF_PREVIEW_DIRECTORY"].map { URL(fileURLWithPath: $0) }
+    let suite = "test.PluginShelf.installers." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let plugins = Model(defaults: defaults)
+    plugins.page = .installers
+    if let previews {
+        installers.selectedItemID = "Copper Tools.pkg"
+        try await render(MainView().environmentObject(plugins), defaults: defaults,
+                         in: previews.appendingPathComponent("installers.png"), installers: installers)
+        try await render(MainView().environmentObject(plugins), defaults: defaults,
+                         in: previews.appendingPathComponent("installers-compact.png"), width: 890, height: 560, installers: installers)
+    }
+
+    installers.query = "Copper"
+    installers.archiveChecked()
+    try await settleInstaller(installers)
+    let newBatch = try #require(installers.notice?.batchID)
+    #expect(installers.snapshot?.archived.count == 2)
+    installers.page = .archive
+    let origin = try #require(installers.visibleItems.first(where: { $0.name == oldItem.name })?.origin)
+    #expect(origin.batchID == oldBatch)
+    installers.restore(batchID: origin.batchID, entryID: origin.entryID)
+    try await settleInstaller(installers)
+    #expect(try Data(contentsOf: downloads.appendingPathComponent(oldItem.name)) == Data(oldItem.name.utf8))
+    installers.page = .history
+    installers.selectedBatchID = newBatch
+    if let previews {
+        try await render(MainView().environmentObject(plugins), defaults: defaults,
+                         in: previews.appendingPathComponent("installer-history.png"), dark: true, installers: installers)
+    }
+    installers.restore(batchID: newBatch)
+    try await settleInstaller(installers)
+    #expect(installers.snapshot?.archived.isEmpty == true)
+    #expect(try await oldStore.snapshot().history.allSatisfy { $0.entries.allSatisfy(\.isRestored) })
+}
+
+@MainActor private func settleInstaller(_ model: ShelfModel) async throws {
+    let deadline = Date().addingTimeInterval(10)
+    while model.busy != nil && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    try #require(model.busy == nil && model.snapshot != nil)
+    #expect(model.loadError == nil && model.snapshot?.journalWarning == nil && model.notice?.issues.isEmpty != false)
 }

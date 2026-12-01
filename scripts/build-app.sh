@@ -4,6 +4,10 @@ cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=15.0
 sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
 sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
+if [[ -n "${REQUIRED_SDK_VERSION:-}" && "$sdk_version" != "$REQUIRED_SDK_VERSION" ]]; then
+    echo "Required macOS SDK $REQUIRED_SDK_VERSION, selected $sdk_version ($sdk_path)" >&2
+    exit 1
+fi
 scratch_path=".build/packaging-sdk-$sdk_version"
 export SDKROOT="$sdk_path"
 build_dir=$(mktemp -d)
@@ -19,17 +23,25 @@ fi
 bins=()
 for arch in "${architectures[@]}"; do
     triple="$arch-apple-macosx$MACOSX_DEPLOYMENT_TARGET"
-    # Keep the SDK used for linking distinct from the deployment target.
-    build_flags=(--build-system native --scratch-path "$scratch_path" --triple "$triple" --sdk "$sdk_path"
-        -Xlinker -platform_version -Xlinker macos -Xlinker "$MACOSX_DEPLOYMENT_TARGET" -Xlinker "$sdk_version")
+    build_flags=(--build-system native --scratch-path "$scratch_path" --triple "$triple" --sdk "$sdk_path")
     if (( ${sdk_version%%.*} >= 27 )); then
-        build_flags+=(-Xswiftc -D -Xswiftc SHELF_MACOS27_SDK)
+        build_flags+=(-Xswiftc -D -Xswiftc SHELF_REQUIRE_NATIVE_GLASS)
     fi
     swift build -c release "${build_flags[@]}" --product PluginShelf
     bin_dir=$(swift build -c release "${build_flags[@]}" --show-bin-path)
     bins+=("$bin_dir/PluginShelf")
 done
 lipo -create "${bins[@]}" -output "$bundle/Contents/MacOS/PluginShelf"
+for arch in "${architectures[@]}"; do
+    xcrun vtool -arch "$arch" -show-build "$bundle/Contents/MacOS/PluginShelf" |
+        awk -v sdk="$sdk_version" -v minimum="$MACOSX_DEPLOYMENT_TARGET" '
+            $1 == "sdk" && $2 == sdk { seenSDK = 1 }
+            $1 == "minos" && $2 == minimum { seenMinimum = 1 }
+            END { exit !(seenSDK && seenMinimum) }' || {
+                echo "Unexpected SDK or deployment target in $arch binary" >&2
+                exit 1
+            }
+done
 cp Resources/Info.plist "$bundle/Contents/Info.plist"
 swift scripts/icon.swift "$build_dir/PluginShelf.iconset"
 iconutil -c icns "$build_dir/PluginShelf.iconset" -o "$bundle/Contents/Resources/PluginShelf.icns"
