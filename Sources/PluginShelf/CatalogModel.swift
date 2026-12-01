@@ -17,7 +17,27 @@ enum CatalogPeriod: String, CaseIterable, Codable {
 
 enum CatalogOrder: String, CaseIterable, Codable {
     case name = "名称", vendor = "厂商", type = "类型", newest = "日期（最新）", oldest = "日期（最早）",
-         family = "产品系列", version = "版本"
+         family = "产品系列", version = "版本", format = "格式"
+
+    var comparator: KeyPathComparator<CatalogItem> {
+        switch self {
+        case .name: return KeyPathComparator(\.plugin.name, comparator: .localizedStandard)
+        case .vendor: return KeyPathComparator(\.vendor, comparator: .localizedStandard)
+        case .type: return KeyPathComparator(\.kind.rawValue, comparator: .localizedStandard)
+        case .format: return KeyPathComparator(\.plugin.format.rawValue, comparator: .localizedStandard)
+        case .family: return KeyPathComparator(\.family, comparator: .localizedStandard)
+        case .version: return KeyPathComparator(\.plugin.version, comparator: .localizedStandard, order: .reverse)
+        case .newest, .oldest: return KeyPathComparator(\.date, order: self == .newest ? .reverse : .forward)
+        }
+    }
+
+    init(_ sort: KeyPathComparator<CatalogItem>) {
+        if sort.keyPath == \CatalogItem.date {
+            self = sort.order == .reverse ? .newest : .oldest
+        } else {
+            self = Self.allCases.first { $0.comparator.keyPath == sort.keyPath } ?? .name
+        }
+    }
 }
 
 struct CatalogFilter: Equatable, Codable {
@@ -37,9 +57,15 @@ struct SavedSearch: Identifiable, Codable, Equatable {
     let scope: String
     let filter: CatalogFilter
     let order: CatalogOrder
+    var descending: Bool?
 }
 
 extension Model {
+    var catalogOrder: CatalogOrder {
+        get { CatalogOrder(catalogSort) }
+        set { catalogSort = newValue.comparator }
+    }
+
     var catalog: [CatalogItem] {
         let names = Dictionary(grouping: inventory.plugins.filter { $0.metadata?.vendor != nil }) { plugin in
             (plugin.metadata?.vendor ?? "") + "\u{1f}" + plugin.name.lowercased()
@@ -80,20 +106,10 @@ extension Model {
             (focusedFamily == nil || focusedFamily == item.familyKey) &&
             catalogFilter.period.includes(item.date, now: now) && search.matches(item)
         }.sorted { a, b in
-            let result: ComparisonResult
-            switch catalogOrder {
-            case .name: result = a.plugin.name.localizedStandardCompare(b.plugin.name)
-            case .vendor: result = a.vendor.localizedStandardCompare(b.vendor)
-            case .type: result = a.kind.rawValue.localizedStandardCompare(b.kind.rawValue)
-            case .family: result = a.family.localizedStandardCompare(b.family)
-            case .version: result = b.plugin.version.localizedStandardCompare(a.plugin.version)
-            case .newest, .oldest:
-                if let first = a.date, let second = b.date {
-                    result = catalogOrder == .newest ? second.compare(first) : first.compare(second)
-                } else {
-                    result = a.date != nil ? .orderedAscending : b.date != nil ? .orderedDescending : .orderedSame
-                }
+            if catalogSort.keyPath == \CatalogItem.date, (a.date == nil) != (b.date == nil) {
+                return a.date != nil
             }
+            let result = catalogSort.compare(a, b)
             if result != .orderedSame { return result == .orderedAscending }
             let names = a.plugin.name.localizedStandardCompare(b.plugin.name)
             return names == .orderedSame ? a.id < b.id : names == .orderedAscending
@@ -126,7 +142,8 @@ extension Model {
     func saveSearch(_ name: String) {
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !label.isEmpty else { return }
-        let preset = SavedSearch(name: label, query: query, format: format, scope: scope, filter: catalogFilter, order: catalogOrder)
+        let preset = SavedSearch(name: label, query: query, format: format, scope: scope, filter: catalogFilter, order: catalogOrder,
+                                 descending: catalogSort.order == .reverse)
         savedSearches.removeAll { $0.name.localizedCaseInsensitiveCompare(label) == .orderedSame }
         savedSearches.append(preset)
         defaults.set(try? JSONEncoder().encode(savedSearches), forKey: "catalogSavedSearches")
@@ -139,6 +156,10 @@ extension Model {
 
     func loadSearch(_ preset: SavedSearch) {
         query = preset.query; format = preset.format; scope = preset.scope
-        catalogFilter = preset.filter; catalogOrder = preset.order; focusedFamily = nil
+        catalogFilter = preset.filter
+        var sort = preset.order.comparator
+        if let descending = preset.descending { sort.order = descending ? .reverse : .forward }
+        catalogSort = sort
+        focusedFamily = nil
     }
 }

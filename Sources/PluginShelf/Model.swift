@@ -39,7 +39,7 @@ final class Model: ObservableObject {
     @Published var format: Format?
     @Published var scope = "全部位置"
     @Published var catalogFilter = CatalogFilter()
-    @Published var catalogOrder = CatalogOrder.name
+    @Published var catalogSort = CatalogOrder.name.comparator
     @Published var focusedFamily: String?
     @Published var overrides: [String: CatalogOverride] = [:]
     @Published var favorites = Set<String>()

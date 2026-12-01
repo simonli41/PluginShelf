@@ -302,7 +302,8 @@ struct SnapshotView: View {
         case .removed:
             appearance = ("移除", "minus", colors.secondaryContainer, colors.onSecondaryContainer, nil)
         case .modified(let from, let to):
-            appearance = ("变更", "arrow.left.arrow.right", colors.primaryContainer, colors.onPrimaryContainer, "\(from) → \(to)")
+            let version = from == to ? nil : "\(from) → \(to)"
+            appearance = ("变更", "arrow.left.arrow.right", colors.primaryContainer, colors.onPrimaryContainer, version)
         }
         return HStack(alignment: .top, spacing: 11) {
             ShelfSymbol(name: appearance.icon, fill: appearance.fill, ink: appearance.ink)
@@ -310,8 +311,10 @@ struct SnapshotView: View {
                 Text(URL(fileURLWithPath: change.path).lastPathComponent).shelfType(.body, weight: .medium)
                 Text(m.displayPath(change.path)).shelfType(.supporting).foregroundStyle(colors.muted)
                     .help(change.path).textSelection(.enabled)
-                if let version = appearance.version {
-                    Text(version).shelfType(.label).foregroundStyle(colors.muted).monospacedDigit()
+                if !change.fields.isEmpty {
+                    let fields = change.fields.map(\.rawValue).joined(separator: "、")
+                    let detail = [fields, appearance.version].compactMap { $0 }.joined(separator: " · ")
+                    Text(detail).shelfType(.label).foregroundStyle(colors.muted).monospacedDigit()
                 }
             }
             Spacer()

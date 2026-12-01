@@ -72,16 +72,27 @@ public enum ShelfFormat: String, Hashable {
     }
 }
 
+public struct InstallerFileRow: Identifiable, Sendable {
+    public let item: InstallerItem
+    public let isChecked: Bool
+    public var id: String { item.id }
+    var checkRank: Int { isChecked ? 1 : 0 }
+}
+
 public enum ShelfOrder: String, CaseIterable {
     case name = "名称"
-    case recent = "最近修改"
+    case recent = "修改日期"
     case largest = "大小"
+    case format = "格式"
+    case checked = "勾选"
 
-    func precedes(_ lhs: InstallerItem, _ rhs: InstallerItem) -> Bool {
+    public var comparator: KeyPathComparator<InstallerFileRow> {
         switch self {
-        case .recent where lhs.modified != rhs.modified: return lhs.modified > rhs.modified
-        case .largest where lhs.bytes != rhs.bytes: return (lhs.bytes ?? -1) > (rhs.bytes ?? -1)
-        default: return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        case .name: return KeyPathComparator(\.item.name, comparator: .localizedStandard)
+        case .format: return KeyPathComparator(\.item.format, comparator: .localizedStandard)
+        case .recent: return KeyPathComparator(\.item.modified, order: .reverse)
+        case .largest: return KeyPathComparator(\.item.bytes, order: .reverse)
+        case .checked: return KeyPathComparator(\.checkRank, order: .reverse)
         }
     }
 }
@@ -101,15 +112,21 @@ public final class ShelfModel: ObservableObject {
             query = ""
             format = .all
             selectedItemID = nil
+            if order == .checked && page != .inbox { order = .name }
         }
     }
     @Published public var scope: ShelfScope = .ready {
         didSet {
             if scope != oldValue && format.category != .compressed { format = .all }
+            if scope == .kept && order == .checked { order = .name }
         }
     }
     @Published public var format: ShelfFormat = .all
-    @Published public var order: ShelfOrder = .name
+    @Published public var fileSort = ShelfOrder.name.comparator
+    public var order: ShelfOrder {
+        get { ShelfOrder.allCases.first { $0.comparator.keyPath == fileSort.keyPath } ?? .name }
+        set { fileSort = newValue.comparator }
+    }
     @Published public var query = ""
     @Published public var selectedItemID: String?
     @Published public var selectedBatchID: UUID?
@@ -121,18 +138,33 @@ public final class ShelfModel: ObservableObject {
     @Published public private(set) var loadError: String?
     @Published private var checks: [String: Check] = [:]
 
+    @Published public private(set) var audioGeneration = 0
+    @Published private var audioResults: [URL: AudioPluginInspection] = [:]
+    @Published private var audioWork: [URL: Task<AudioPluginInspection, Never>] = [:]
+    private let audioInspector = AudioPluginInspector()
     private let store: ShelfStore
     public var locations: ShelfLocations { store.locations }
 
     public init(store: ShelfStore = ShelfStore()) { self.store = store }
 
-    public var visibleItems: [InstallerItem] {
+    public var visibleItems: [InstallerItem] { visibleRows.map(\.item) }
+
+    public var visibleRows: [InstallerFileRow] {
         let items = page == .archive ? snapshot?.archived : snapshot?.downloads.filter(scope.matches)
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return (items ?? []).filter { item in
             format.matches(item) && (search.isEmpty || item.name.localizedStandardContains(search)
                                       || item.origin?.originalName.localizedStandardContains(search) == true)
-        }.sorted(by: order.precedes)
+        }.map { InstallerFileRow(item: $0, isChecked: page == .inbox && isChecked($0)) }
+        .sorted { lhs, rhs in
+            if fileSort.keyPath == \InstallerFileRow.item.bytes, (lhs.item.bytes == nil) != (rhs.item.bytes == nil) {
+                return lhs.item.bytes != nil
+            }
+            let result = fileSort.compare(lhs, rhs)
+            if result != .orderedSame { return result == .orderedAscending }
+            let names = lhs.item.name.localizedStandardCompare(rhs.item.name)
+            return names == .orderedSame ? lhs.id < rhs.id : names == .orderedAscending
+        }
     }
 
     public var checkedItems: [InstallerItem] {
@@ -221,6 +253,35 @@ public final class ShelfModel: ObservableObject {
         (page == .archive ? locations.archive : locations.downloads).appendingPathComponent(item.name)
     }
 
+    public func audioResult(_ item: InstallerItem, on page: ShelfPage) -> AudioPluginInspection {
+        audioResults[itemURL(item, on: page)] ?? .initial(for: item)
+    }
+
+    public func isCheckingAudio(_ item: InstallerItem, on page: ShelfPage) -> Bool {
+        audioWork[itemURL(item, on: page)] != nil
+    }
+
+    public func checkAudio(_ item: InstallerItem, on page: ShelfPage, includingDiskImage: Bool = false) async {
+        let url = itemURL(item, on: page)
+        guard !Task.isCancelled, !item.isDiskImage || includingDiskImage else { return }
+        let items = page == .archive ? snapshot?.archived : snapshot?.downloads
+        guard let current = items?.first(where: { $0.id == item.id }), current.identity == item.identity,
+              current.modified == item.modified, current.bytes == item.bytes else { return }
+        if let running = audioWork[url] {
+            _ = await running.value
+            return
+        }
+        guard audioResults[url] == nil || includingDiskImage else { return }
+        let generation = audioGeneration
+        let inspector = audioInspector
+        let task = Task { await inspector.inspect(item, at: url, includingDiskImage: includingDiskImage) }
+        audioWork[url] = task
+        let result = await task.value
+        guard generation == audioGeneration else { return }
+        audioResults[url] = result
+        audioWork[url] = nil
+    }
+
     public func reveal(_ item: InstallerItem, on page: ShelfPage) {
         NSWorkspace.shared.activateFileViewerSelecting([itemURL(item, on: page)])
     }
@@ -234,6 +295,12 @@ public final class ShelfModel: ObservableObject {
 
     @discardableResult
     public func readSnapshot() async -> Bool {
+        defer {
+            for task in audioWork.values { task.cancel() }
+            audioWork.removeAll()
+            audioResults.removeAll()
+            audioGeneration += 1
+        }
         do {
             let updated = try await store.snapshot()
             let identities = Dictionary(uniqueKeysWithValues: updated.downloads.map { ($0.id, $0.identity) })

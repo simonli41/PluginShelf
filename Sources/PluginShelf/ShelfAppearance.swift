@@ -23,20 +23,20 @@ enum ShelfAppearance: String, CaseIterable, Identifiable {
         }
     }
 
-    var colorScheme: ColorScheme? {
-        switch self {
-        case .system: return nil
-        case .light: return .light
-        case .dark: return .dark
-        }
-    }
-
     @MainActor func apply() {
         switch self {
         case .system: NSApplication.shared.appearance = nil
         case .light: NSApplication.shared.appearance = NSAppearance(named: .aqua)
         case .dark: NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         }
+    }
+}
+
+extension View {
+    func shelfAppearance(_ choice: ShelfAppearance) -> some View {
+        // A presentation-level preferredColorScheme can retain its last override after switching to nil.
+        // Let windows and sheets inherit the one application appearance, including live system changes.
+        onChange(of: choice, initial: true) { _, choice in choice.apply() }
     }
 }
 

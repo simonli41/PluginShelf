@@ -25,10 +25,10 @@ enum InstallerScanner {
             let suffix = suffix(of: name)
             let kind: InstallerKind
             let reason: MatchReason
-            if let recognized = installerKind(for: suffix, info: info) {
+            if let recognized = installerKind(for: name, suffix: suffix, info: info, in: root) {
                 if info.isRegular && info.size == 0 { pending += 1; continue }
                 kind = recognized
-                reason = .fileExtension
+                reason = recognized == .pluginBundle ? .reviewPluginBundle : .fileExtension
             } else if info.isRegular, archiveExtensions.contains(suffix) {
                 if info.size == 0 { pending += 1; continue }
                 kind = .compressed
@@ -67,7 +67,7 @@ enum InstallerScanner {
             guard let info = try? root.info(name), info.identity.device == root.device,
                   info.isRegular || info.isDirectory else { return nil }
             let suffix = suffix(of: name)
-            let kind = installerKind(for: suffix, info: info)
+            let kind = installerKind(for: name, suffix: suffix, info: info, in: root)
                 ?? (info.isDirectory ? .folder : archiveExtensions.contains(suffix) ? .compressed : .other)
             let origin = origins[name].flatMap { $0.0 == info.identity ? $0.1 : nil }
             return InstallerItem(name: name, kind: kind, reason: .existingArchiveItem, isRetained: false,
@@ -75,12 +75,12 @@ enum InstallerScanner {
         }
     }
 
-    private static func installerKind(for suffix: String, info: DiskInfo) -> InstallerKind? {
+    private static func installerKind(for name: String, suffix: String, info: DiskInfo, in parent: DiskDirectory) -> InstallerKind? {
         switch suffix {
         case "dmg" where info.isRegular: return .diskImage
         case "pkg", "mpkg": return info.isRegular || info.isDirectory ? .package : nil
         case "app" where info.isDirectory: return .application
-        default: return nil
+        default: return info.isDirectory && AudioEvidence.isLoosePlugin(named: name, in: parent) ? .pluginBundle : nil
         }
     }
 
@@ -113,9 +113,14 @@ enum InstallerScanner {
         for name in visible where !temporary.matches(name) {
             guard let info = try? directory.info(name), info.identity.device == directory.device else { continue }
             let suffix = suffix(of: name)
-            if installerKind(for: suffix, info: info) != nil {
+            if let kind = installerKind(for: name, suffix: suffix, info: info, in: directory) {
                 if info.isRegular && info.size == 0 { match.hasPartialDownload = true }
-                else if match.installer == nil { match.installer = (prefix + name, !prefix.isEmpty) }
+                else {
+                    let needsReview = !prefix.isEmpty || kind == .pluginBundle
+                    if match.installer == nil || (match.installer?.needsReview == true && !needsReview) {
+                        match.installer = (prefix + name, needsReview)
+                    }
+                }
             } else if info.isRegular, info.size > 0, let format = CompressedInstallerFormat(rawValue: suffix) {
                 archives.append((name, info, format))
             } else if levels > 1, info.isDirectory, mayInspect(name, suffix: suffix) {

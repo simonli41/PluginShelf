@@ -128,6 +128,32 @@ private final class Fixture {
     #expect(f.fm.fileExists(atPath: outsider.path))
 }
 
+@Test func snapshotIdentifiesChangedFieldsAndHandlesRepeatedPaths() throws {
+    let f = try Fixture()
+    let bundle = try f.plugin()
+    let original = try #require(scan(f.layout).plugins.first)
+    let duplicateBaseline = Snapshot([original, original])
+    let loaded = try JSONDecoder().decode(Snapshot.self, from: JSONEncoder().encode(duplicateBaseline))
+    #expect(Snapshot([original]).changeEntries(from: loaded).isEmpty)
+
+    try f.fm.setAttributes([.modificationDate: original.modified.addingTimeInterval(60)], ofItemAtPath: bundle.path)
+    let modified = try #require(scan(f.layout).plugins.first)
+    let timeChanges = Snapshot([modified, original]).changeEntries(from: loaded)
+    #expect(timeChanges.count == 1)
+    let timeChange = try #require(timeChanges.first)
+    #expect(timeChange.path == bundle.path && timeChange.fields == [.modified])
+    guard case .modified(let from, let to) = timeChange.kind else {
+        Issue.record("Expected a modified plug-in")
+        return
+    }
+    #expect(from == original.version && to == original.version)
+
+    let newVersion = Plugin(path: modified.path, name: modified.name, format: modified.format, scope: modified.scope,
+                            version: "2.0", bundleID: "test.echo.new", modified: modified.modified, link: modified.link)
+    let versionChange = try #require(Snapshot([newVersion]).changeEntries(from: Snapshot([modified])).first)
+    #expect(versionChange.fields == [.version, .bundleID])
+}
+
 @Test func receiptDiscoveryLimitsProgressUpdatesAndKeepsTheResult() throws {
     let f = try Fixture()
     let plugin = try f.plugin()

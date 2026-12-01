@@ -38,7 +38,22 @@ import Testing
     let zipSource = root.appendingPathComponent("ZIP")
     try fm.createDirectory(at: zipSource, withIntermediateDirectories: true)
     for (archive, entry) in [("Desk Effects.zip", "Desk Effects.pkg"), ("Studio Samples.zip", "Loop.wav")] {
-        try Data(entry.utf8).write(to: zipSource.appendingPathComponent(entry))
+        if entry.hasSuffix(".pkg") {
+            let payload = root.appendingPathComponent("Payload")
+            let component = payload.appendingPathComponent("Library/Audio/Plug-Ins/VST3/Desk Delay.vst3/Contents/MacOS")
+            try fm.createDirectory(at: component, withIntermediateDirectories: true)
+            try Data("fixture".utf8).write(to: component.appendingPathComponent("Desk Delay"))
+            let pkg = Process()
+            pkg.executableURL = URL(fileURLWithPath: "/usr/bin/pkgbuild")
+            pkg.arguments = ["--root", payload.path, "--identifier", "test.pluginshelf.deskdelay", "--version", "1",
+                             "--install-location", "/", zipSource.appendingPathComponent(entry).path]
+            pkg.standardOutput = FileHandle.nullDevice
+            try pkg.run()
+            pkg.waitUntilExit()
+            try #require(pkg.terminationStatus == 0)
+        } else {
+            try Data(entry.utf8).write(to: zipSource.appendingPathComponent(entry))
+        }
         let zip = Process()
         zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
         zip.currentDirectoryURL = zipSource
@@ -72,7 +87,10 @@ import Testing
     try await settleInstallers(installers)
     #expect(installers.count(in: .ready) == 6 && installers.count(in: .review) == 2 && installers.count(in: .kept) == 1)
     #expect(installers.snapshot?.pendingDownloads == 1)
-    installers.selectedItemID = "Desk Effects.zip"
+    let effects = try #require(installers.visibleItems.first { $0.name == "Desk Effects.zip" })
+    installers.selectedItemID = effects.id
+    await installers.checkAudio(effects, on: .inbox)
+    #expect(installers.audioResult(effects, on: .inbox).formats == ["VST3"])
     try await capture("installers")
     try await capture("installers-dark", dark: true)
     try await capture("installers-compact", compact: true)
@@ -83,6 +101,8 @@ import Testing
     let manual = try #require(installers.visibleItems.first)
     #expect(manual.name == "Studio Samples.zip")
     installers.selectedItemID = manual.id
+    await installers.checkAudio(manual, on: .inbox)
+    #expect(installers.audioResult(manual, on: .inbox).verdict == .notFound)
     try await capture("installers-review", compact: true)
     installers.setChecked(true, for: manual)
     #expect(installers.checkedItems.map(\.name) == [manual.name])

@@ -2,7 +2,7 @@
 
 PluginShelf 帮你回答三个问题：这台 Mac 装了哪些插件？这个安装包装了哪些文件？今天试装的东西，明天怎样撤回？它提供简体中文原生界面，可以按格式批量停用插件、查看 Installer 收据，也可以把暂存的旧版本恢复到原路径。
 
-**最低部署版本为 macOS 15.0。** 0.4.7 在 macOS 15.5、Apple Silicon 上构建并验证。此前 GitHub Actions 曾在 macOS 15.8.2 和 27.0.1 上验证旧版通用 App。 [历史运行记录](https://github.com/simonli41/PluginShelf/actions/runs/46352454508)
+**当前版本为 0.5.0（构建 15），最低系统为 macOS 15.0。** 在「资源库 → 安装包」可检查安装文件中的音频插件格式。插件库和安装包列表支持点击列头排序。「跟随系统」会随 macOS 实时切换窗口及面板外观。[0.5.0 使用说明与维护记录](docs/0.5.0.md)
 
 ![PluginShelf 的 Material 3 Expressive 插件库，显示连接式格式筛选、表格和停靠详情](docs/plugin-library.png)
 
@@ -166,7 +166,7 @@ PluginShelf 帮你回答三个问题：这台 Mac 装了哪些插件？这个安
 
 ## 从源码构建
 
-需要 macOS、支持 Swift Testing 的 Swift 工具链（本地使用 Swift 6.1.2），以及 macOS 15 或更新的 SDK。可以使用 Xcode，也可以使用含相应 SDK 的 Command Line Tools。工程使用 Swift Package Manager，构建脚本还使用系统的 `lipo`、`iconutil`、`codesign` 和 `ditto`。请在仓库根目录运行命令。
+需要 macOS、支持 Swift Testing 的 Swift 工具链（本地使用 Swift 6.1.2），以及 macOS 15 或更新的 SDK。可以使用 Xcode，也可以使用含相应 SDK 的 Command Line Tools。工程使用 Swift Package Manager，构建脚本还使用系统的 `lipo`、`codesign` 和 `ditto`。请在仓库根目录运行命令。
 
 ```sh
 swift --version

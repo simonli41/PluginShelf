@@ -68,3 +68,29 @@ private func waitForWork(_ model: ShelfModel) async throws {
     }
     #expect(model.busy == nil)
 }
+
+@MainActor @Test func installerSortUsesBytesAndDatesAndKeepsCheckedIdentities() async throws {
+    let f = try ShelfFixture()
+    let small = try f.file("Kit 2.pkg", contents: "small")
+    let large = try f.file("Kit 10.pkg", contents: String(repeating: "x", count: 2000))
+    try f.file("Folder/Setup.pkg")
+    for (url, time) in [(small, 200.0), (large, 100.0)] {
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: time)], ofItemAtPath: url.path)
+    }
+    let model = ShelfModel(store: f.store)
+    try #require(await model.readSnapshot())
+    let item = try #require(model.visibleItems.first { $0.id == large.lastPathComponent })
+    model.selectedItemID = item.id
+    model.setChecked(false, for: item)
+    model.order = .largest
+    #expect(model.visibleItems.map(\.name) == ["Kit 10.pkg", "Kit 2.pkg", "Folder"])
+    model.fileSort.order = .forward
+    #expect(model.visibleItems.map(\.name) == ["Kit 2.pkg", "Kit 10.pkg", "Folder"])
+    model.order = .recent
+    #expect(model.visibleItems.filter { $0.bytes != nil }.map(\.name) == ["Kit 2.pkg", "Kit 10.pkg"])
+    model.order = .checked
+    #expect(model.visibleItems.last?.id == item.id)
+    model.fileSort.order = .forward
+    #expect(model.visibleItems.first?.id == item.id && model.selectedItemID == item.id)
+    #expect(!model.checkedItems.contains { $0.id == item.id })
+}

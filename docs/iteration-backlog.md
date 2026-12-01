@@ -25,3 +25,14 @@
 | 将已有改进接入新版安装包管理 | 上游改变了 InstallerShelf 的包结构和测试入口。 | 清单回归继续通过，InstallerShelf 测试通过仓库根目录命令运行。用真实测试窗口验证了进入安装包页、归档、撤销和返回插件库。 |
 
 本机 macOS 15.5 的 39 项测试全部通过，包含真实桌面点击、实时只读收据和临时样本废纸篓测试。ZIP 与 PKG 中的 App 文件一致，均通过双架构签名校验。Apple Silicon 与 Rosetta 的只读扫描输出均与新上游一致。同工具链的通用 ZIP 从 3,687,858 字节到 3,697,477 字节，增加 9,619 字节（0.26%），无新增运行时依赖。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+### 23:00 定时迭代
+
+上游转到基于上一版继续开发的 `codex/0.5.0-plugin-recognition`，提交为 `87b464b`。沿用新版识别、外观、列头排序和图标，带入独立分支已有的清单、收据与 CI 改进。 [上游提交](https://github.com/simonli41/PluginShelf/commit/87b464be13abcf1b0518e9fb6d7f2e221fcc46d9)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 说明插件清单里具体变更了什么 | 只改修改时间或 Bundle ID 时，清单显示相同版本之间的箭头，难以看出原因。 | 对比结果带上字段名称，只在版本发生变化时显示版本前后值。回归测试覆盖仅修改时间变化和同时修改版本与 Bundle ID。 |
+| 兼容清单中重复的插件路径 | 含重复路径的基准仍能被读取，但进入对比时会崩溃。 | 重复路径只比较一条，选用修改时间较新的记录，相同时间保留后出现的一条。回归测试覆盖基准 JSON 读取与当前扫描列表中的重复路径。 |
+
+本机 macOS 15.5 的 49 项测试全部通过。0.5.0 的通用 ZIP 和 PKG 包含相同的 App 文件，签名通过双架构校验，Apple Silicon 和 Rosetta 的只读扫描与上游一致。同工具链的通用 ZIP 相对 0.5.0 上游增加 16,554 字节（0.43%），包含本轮与先前独立分支改进，无新增运行时依赖。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)

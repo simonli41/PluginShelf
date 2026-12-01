@@ -5,6 +5,7 @@ import SwiftUI
 import Testing
 import Vision
 @testable import PluginShelf
+@testable import RackCore
 
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["PLUGIN_SHELF_NATIVE_UI"] == "1"))
 func installerNavigationAndActionsInSameWindow() async throws {
@@ -16,11 +17,18 @@ func installerNavigationAndActionsInSameWindow() async throws {
     defer { try? fm.removeItem(at: root) }
     let file = downloads.appendingPathComponent("Keyboard Kit.pkg")
     try Data("fixture".utf8).write(to: file)
+    let larger = downloads.appendingPathComponent("Extra Installer.dmg")
+    try Data(repeating: 42, count: 320).write(to: larger)
     let installers = ShelfModel(store: ShelfStore(locations: ShelfLocations(downloads: downloads, stateDirectory: root.appendingPathComponent("State"))))
     let suite = "test.PluginShelf.nativeNavigation." + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let plugins = Model(defaults: defaults)
+    for (name, format) in [("Button 2", Format.clap), ("Button 10", .vst3)] {
+        plugins.inventory.plugins.append(Plugin(path: "/" + name, name: name, format: format, scope: "当前用户",
+                                                version: "1.0", bundleID: name, modified: Date(), link: false))
+    }
+    plugins.selected = ["/Button 2"]
     plugins.inventoryReady = true
     plugins.receiptReady = true
     let host = NSHostingView(rootView: MainView().environmentObject(plugins).environmentObject(installers)
@@ -34,6 +42,34 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try await Task.sleep(for: .milliseconds(350))
     #expect(installers.snapshot == nil)
     func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+    func clickHeader(_ title: String) async throws -> NSTableView {
+        let tables = views(host).compactMap { $0 as? NSTableView }
+        let table = try #require(tables.first { $0.headerView != nil && $0.tableColumns.contains { $0.title == title } },
+                                 "表头 \(title)，窗口中的列 \(tables.map { $0.tableColumns.map(\.title) })")
+        let index = try #require(table.tableColumns.firstIndex { $0.title == title })
+        let header = try #require(table.headerView)
+        let buttons = try #require(header.accessibilityChildren())
+        try #require(buttons.indices.contains(index))
+        let cell = try #require(buttons[index] as? NSObject)
+        if cell.responds(to: NSSelectorFromString("accessibilityPerformPress")) {
+            let pressed = (cell as AnyObject).accessibilityPerformPress()
+            try #require(pressed == true)
+        } else {
+            // AppKit 15 exposes table header presses through the original accessibility action API.
+            let action = NSSelectorFromString("accessibilityPerformAction:")
+            try #require(cell.responds(to: action))
+            _ = cell.perform(action, with: NSAccessibility.Action.press.rawValue)
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        return table
+    }
+    let catalogTable = try await clickHeader("插件")
+    #expect(plugins.catalogSort.order == .reverse && plugins.visibleCatalog.first?.plugin.name == "Button 10")
+    _ = try await clickHeader("插件")
+    #expect(plugins.catalogSort.order == .forward && plugins.visibleCatalog.first?.plugin.name == "Button 2")
+    _ = try await clickHeader("格式")
+    #expect(plugins.catalogOrder == .format && plugins.selected == ["/Button 2"])
+    #expect(!catalogTable.sortDescriptors.isEmpty)
     let tables = views(host).compactMap { $0 as? NSTableView }
     let sidebar = try #require(tables.first { $0.numberOfRows == 7 })
     let libraryRow = sidebar.selectedRow
@@ -41,7 +77,16 @@ func installerNavigationAndActionsInSameWindow() async throws {
     sidebar.selectRowIndexes(IndexSet(integer: libraryRow + 2), byExtendingSelection: false)
     try await Task.sleep(for: .milliseconds(450))
     #expect(plugins.page == .installers)
-    #expect(installers.snapshot?.downloads.first?.name == file.lastPathComponent)
+    let extra = try #require(installers.snapshot?.downloads.first { $0.name == larger.lastPathComponent })
+    installers.setChecked(false, for: extra)
+    installers.selectedItemID = file.lastPathComponent
+    _ = try await clickHeader("大小")
+    let firstDirection = installers.fileSort.order
+    let firstNames = installers.visibleItems.map(\.name)
+    _ = try await clickHeader("大小")
+    #expect(installers.order == .largest && installers.fileSort.order != firstDirection)
+    #expect(installers.visibleItems.map(\.name) == Array(firstNames.reversed()))
+    #expect(installers.selectedItemID == file.lastPathComponent && installers.checkedItems.map(\.name) == [file.lastPathComponent])
     // Locate the visible button on the rendered host, then send the click only to this fixture window.
     func press(suffix: String) throws {
         host.layoutSubtreeIfNeeded()
@@ -70,9 +115,17 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try press(suffix: "归档 1 项")
     try await Task.sleep(for: .milliseconds(400))
     #expect(!fm.fileExists(atPath: file.path))
+    try press(suffix: "已归档")
+    try await Task.sleep(for: .milliseconds(250))
+    _ = try await clickHeader("格式")
+    #expect(installers.page == .archive && installers.order == .format)
     try press(suffix: "整理记录")
     try await Task.sleep(for: .milliseconds(300))
     #expect(installers.page == .history && plugins.page == .installers)
+    let historyTable = try await clickHeader("归档项目")
+    let direction = try #require(historyTable.sortDescriptors.first).ascending
+    _ = try await clickHeader("归档项目")
+    #expect(historyTable.sortDescriptors.first?.ascending != direction)
     try press(suffix: "销本批")
     try await Task.sleep(for: .milliseconds(350))
     #expect(try Data(contentsOf: file) == Data("fixture".utf8))

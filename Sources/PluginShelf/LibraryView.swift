@@ -84,7 +84,7 @@ struct LibraryView: View {
                 .buttonStyle(ShelfButtonStyle(m.catalogFilter.favoritesOnly ? .tonal : .quiet, compact: true))
                 .accessibilityAddTraits(m.catalogFilter.favoritesOnly ? .isSelected : [])
                 .fixedSize()
-                ShelfMenu(title: m.catalogOrder.rawValue, symbol: "arrow.up.arrow.down") {
+                ShelfMenu(title: m.catalogOrder.rawValue, symbol: m.catalogSort.order == .forward ? "arrow.up" : "arrow.down") {
                     Picker("排序", selection: $m.catalogOrder) {
                         ForEach(CatalogOrder.allCases, id: \.self) { Text($0.rawValue) }
                     }
@@ -219,8 +219,8 @@ struct LibraryView: View {
     }
 
     private func catalogTable(_ rows: [CatalogItem], families: [String: [CatalogItem]], compact: Bool) -> some View {
-        Table(rows, selection: $m.selected) {
-            TableColumn(Text("插件").shelfType(.label)) { item in
+        Table(rows, selection: $m.selected, sortOrder: $m.catalogSort.tableSortOrder) {
+            TableColumn(Text("插件").shelfType(.label), sortUsing: CatalogOrder.name.comparator) { item in
                 let kind = colors.kind(item.kind)
                 let selected = m.selected.contains(item.id)
                 let symbol = m.locked(item.id) ? "lock.fill" : item.favorite ? "star.fill" : item.plugin.link ? "link" : kind.symbol
@@ -238,24 +238,24 @@ struct LibraryView: View {
                 .help(item.plugin.name)
                 .modifier(ShelfRowSelection(selected: selected))
             }.width(min: 130, ideal: compact ? 148 : 210)
-            TableColumn(Text("厂商").shelfType(.label)) { item in
+            TableColumn(Text("厂商").shelfType(.label), sortUsing: CatalogOrder.vendor.comparator) { item in
                 Text(item.vendor).shelfType(.body).lineLimit(1)
                     .help([item.vendor, item.vendorSource?.label].compactMap { $0 }.joined(separator: " · "))
                     .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id), secondary: true))
             }.width(min: 65, ideal: compact ? 82 : 112)
-            TableColumn(Text("类型").shelfType(.label)) { item in
+            TableColumn(Text("类型").shelfType(.label), sortUsing: CatalogOrder.type.comparator) { item in
                 Text(item.kind.rawValue).shelfType(.label).lineLimit(1).help(item.kind.rawValue)
                     .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id)))
             }.width(min: 52, ideal: compact ? 54 : 64)
-            TableColumn(Text("格式").shelfType(.label)) { item in
+            TableColumn(Text("格式").shelfType(.label), sortUsing: CatalogOrder.format.comparator) { item in
                 Text(item.plugin.format.rawValue).shelfType(.data, weight: .medium)
                     .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id), secondary: true))
-            }.width(compact ? 43 : 51)
-            TableColumn(Text("版本").shelfType(.label)) { item in
+            }.width(compact ? 59 : 66)
+            TableColumn(Text("版本").shelfType(.label), sortUsing: CatalogOrder.version.comparator) { item in
                 Text(item.plugin.version).shelfType(.label).monospacedDigit().lineLimit(1).help(item.plugin.version)
                     .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id)))
-            }.width(min: 42, ideal: compact ? 46 : 57)
-            TableColumn(Text("日期").shelfType(.label)) { item in
+            }.width(min: 55, ideal: compact ? 59 : 69)
+            TableColumn(Text("日期").shelfType(.label), sortUsing: CatalogOrder.newest.comparator) { item in
                 Text(item.date?.formatted(date: .numeric, time: .omitted) ?? "—")
                     .shelfType(.label).monospacedDigit().help(item.dateSource)
                     .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id), secondary: true))

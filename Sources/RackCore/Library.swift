@@ -184,8 +184,14 @@ public struct Snapshot: Codable, Sendable {
             case added, removed, modified(from: String, to: String)
         }
 
+        public enum Field: String, Sendable {
+            case name = "名称", format = "格式", scope = "安装位置", version = "版本"
+            case bundleID = "Bundle ID", modified = "修改时间", link = "符号链接"
+        }
+
         public let path: String
         public let kind: Kind
+        public let fields: [Field]
         public var id: String { path }
 
         fileprivate var summary: String {
@@ -205,18 +211,32 @@ public struct Snapshot: Codable, Sendable {
     }
 
     public func changeEntries(from old: Snapshot) -> [Change] {
-        let before = Dictionary(uniqueKeysWithValues: old.plugins.map { ($0.path, $0) })
-        let after = Dictionary(uniqueKeysWithValues: plugins.map { ($0.path, $0) })
+        let before = old.pluginsByPath
+        let after = pluginsByPath
         return Set(before.keys).union(after.keys).sorted().compactMap { path in
             switch (before[path], after[path]) {
-            case (nil, .some): return Change(path: path, kind: .added)
-            case (.some, nil): return Change(path: path, kind: .removed)
-            case let (a?, b?) where a.name != b.name || a.format != b.format || a.scope != b.scope ||
-                a.version != b.version || a.bundleID != b.bundleID || a.modified != b.modified || a.link != b.link:
-                return Change(path: path, kind: .modified(from: a.version, to: b.version))
+            case (nil, .some): return Change(path: path, kind: .added, fields: [])
+            case (.some, nil): return Change(path: path, kind: .removed, fields: [])
+            case let (a?, b?):
+                var fields: [Change.Field] = []
+                if a.name != b.name { fields.append(.name) }
+                if a.format != b.format { fields.append(.format) }
+                if a.scope != b.scope { fields.append(.scope) }
+                if a.version != b.version { fields.append(.version) }
+                if a.bundleID != b.bundleID { fields.append(.bundleID) }
+                if a.modified != b.modified { fields.append(.modified) }
+                if a.link != b.link { fields.append(.link) }
+                guard !fields.isEmpty else { return nil }
+                return Change(path: path, kind: .modified(from: a.version, to: b.version), fields: fields)
             default: return nil
             }
         }
+    }
+
+    private var pluginsByPath: [String: Plugin] {
+        Dictionary(plugins.map { ($0.path, $0) }, uniquingKeysWith: { current, next in
+            current.modified > next.modified ? current : next
+        })
     }
 }
 
