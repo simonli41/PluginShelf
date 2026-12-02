@@ -72,6 +72,33 @@ private final class Fixture {
     #expect(rows.filter { CatalogItem($0).matches("version:128") }.map(\.name) == ["Build"])
 }
 
+@Test func scanUsesOnlyRegularMetadataWithinTheSizeLimit() throws {
+    let f = try Fixture()
+    let limit = 4 * 1024 * 1024
+    let accepted = try f.plugin("At Limit.vst3").appendingPathComponent("Contents/Info.plist")
+    var info = try Data(contentsOf: accepted)
+    info.append(Data(repeating: 0x20, count: limit - info.count))
+    try info.write(to: accepted)
+
+    let oversized = try f.plugin("Over Limit.vst3").appendingPathComponent("Contents")
+    info.append(0x20)
+    try info.write(to: oversized.appendingPathComponent("Info.plist"))
+    let fallback = try JSONSerialization.data(withJSONObject: ["Version": "2.5"])
+    try fallback.write(to: oversized.appendingPathComponent("moduleinfo.json"))
+
+    let linkedFile = try f.plugin("Linked File.vst3").appendingPathComponent("Contents/Info.plist")
+    try f.fm.removeItem(at: linkedFile)
+    try f.fm.createSymbolicLink(at: linkedFile, withDestinationURL: accepted)
+    let linkedDirectory = try f.plugin("Linked Directory.vst3").appendingPathComponent("Contents")
+    try f.fm.removeItem(at: linkedDirectory)
+    try f.fm.createSymbolicLink(at: linkedDirectory, withDestinationURL: accepted.deletingLastPathComponent())
+
+    let inventory = scan(f.layout)
+    let versions = Dictionary(uniqueKeysWithValues: inventory.plugins.map { ($0.name, $0.version) })
+    #expect(inventory.warnings.isEmpty)
+    #expect(versions == ["At Limit": "1.2", "Over Limit": "2.5", "Linked File": "—", "Linked Directory": "—"])
+}
+
 @Test func reversibleBatchAndReinstallCollision() throws {
     let f = try Fixture(), p = try f.plugin(), vault = Vault(f.layout)
     let batch = try vault.stage([Candidate(p.path)])

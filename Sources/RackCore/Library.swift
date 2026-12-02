@@ -162,10 +162,10 @@ public func scan(_ layout: Layout) -> Inventory {
 }
 
 private func metadataFile(_ url: URL) -> Data? {
-    guard (try? plainAncestors(url)) != nil, let node = try? Identity.read(url.path), node.isFile,
-          let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
-          size.intValue <= 4 * 1024 * 1024, let data = try? Data(contentsOf: url) else { return nil }
-    return data
+    var info = stat()
+    guard (try? plainAncestors(url)) != nil, lstat(url.path, &info) == 0,
+          info.st_mode & S_IFMT == S_IFREG, info.st_size <= 4 * 1024 * 1024 else { return nil }
+    return try? Data(contentsOf: url)
 }
 func plist(_ url: URL) -> [String: Any]? {
     guard let data = metadataFile(url) else { return nil }
