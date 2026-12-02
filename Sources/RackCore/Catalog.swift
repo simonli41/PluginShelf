@@ -177,6 +177,7 @@ public struct CatalogQuery {
             case "\"": closingQuote = "\""
             case "“": closingQuote = "”"
             case "「": closingQuote = "」"
+            case "：": token.append(":")
             case _ where character.isWhitespace:
                 if !token.isEmpty {
                     tokens.append(token)

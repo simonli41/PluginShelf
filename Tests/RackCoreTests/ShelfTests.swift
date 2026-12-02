@@ -467,6 +467,9 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     let cases: [(query: String, names: [String])] = [
         ("vendor:“Desk Audio” type:fx", [hall, demo]),
         ("厂商:「Desk Audio」 -「Demo Pack」", [hall]),
+        ("厂商：「Desk Audio」 类型：fx -格式：au -「Demo Pack」", [hall]),
+        (#"path："/fixture/Wide “Room” Hall.vst3""#, [hall]),
+        ("「格式：VST3」", []),
         ("「Wide “Room” Hall」", [hall]),
         (#""Wide “Room” Hall""#, [hall]),
         (#""Wide “Room” Hall"#, [hall]),
@@ -487,6 +490,7 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     let items = dates.map { CatalogItem(plugin, receiptDate: $0) }
     let cases: [(text: String, matches: [Bool])] = [
         ("date:2024-02-29", [false, true, true, false, false]),
+        ("日期：2024-02-29", [false, true, true, false, false]),
         ("晚于:2024-02-29", [false, false, false, true, false]),
         ("before:2024-02-29", [true, false, false, false, false]),
         ("-日期:2024-02-29", [true, false, false, true, true]),

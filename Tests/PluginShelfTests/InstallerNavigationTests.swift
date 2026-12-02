@@ -77,6 +77,15 @@ func installerNavigationAndActionsInSameWindow() async throws {
     _ = try await clickHeader("格式")
     #expect(plugins.catalogOrder == .format && plugins.selected == ["/Button 2"])
     #expect(!catalogTable.sortDescriptors.isEmpty)
+    let pluginSearch = try #require(views(host).compactMap { $0 as? NSTextField }.first { $0.isEditable })
+    try #require(window.makeFirstResponder(pluginSearch))
+    let pluginSearchEditor = try #require(pluginSearch.currentEditor() as? NSTextView)
+    pluginSearchEditor.insertText("格式：CLAP", replacementRange: pluginSearchEditor.selectedRange())
+    try await Task.sleep(for: .milliseconds(250))
+    #expect(plugins.query == "格式：CLAP" && catalogTable.numberOfRows == 1)
+    #expect(plugins.chosen.map(\.id) == ["/Button 2"])
+    plugins.clearSearch()
+    try await Task.sleep(for: .milliseconds(150))
     let tables = views(host).compactMap { $0 as? NSTableView }
     let sidebar = try #require(tables.first { $0.numberOfRows == 7 })
     let libraryRow = sidebar.selectedRow
