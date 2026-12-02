@@ -143,6 +143,8 @@ struct HistoryView: View {
     private var batch: Batch? { m.history.first { $0.id == batchID } ?? m.history.first }
 
     var body: some View {
+        let unreadableCount = m.historyWarnings.count
+        let hasUnreadableRecords = unreadableCount > 0
         if let batch {
             let restorableIDs = Set(batch.entries.filter { [.stored, .organized].contains($0.state) }.map(\.id))
             let allRestorableSelected = !restorableIDs.isEmpty && restorableIDs.isSubset(of: ids)
@@ -159,6 +161,11 @@ struct HistoryView: View {
                 }
                 .fixedSize()
                 .accessibilityLabel("操作批次")
+
+                if hasUnreadableRecords {
+                    Label("有 \(unreadableCount) 个操作批次无法读取", systemImage: "exclamationmark.triangle")
+                        .shelfType(.supporting).foregroundStyle(colors.error)
+                }
 
                 List(batch.entries, selection: $ids) { entry in
                     historyRow(entry)
@@ -200,7 +207,9 @@ struct HistoryView: View {
                 Button("移至废纸篓", role: .destructive) { m.finish(batch, ids: stored(batch), trash: true, finder: false) }
             } message: { Text("此后由 Finder 管理这些文件。清空废纸篓后才能释放磁盘空间。") }
         } else {
-            ShelfEmptyState(title: "恢复区是空的", symbol: "archivebox", description: "停用和目录整理记录会按批次显示。")
+            ShelfEmptyState(title: hasUnreadableRecords ? "恢复记录无法读取" : "恢复区是空的",
+                            symbol: hasUnreadableRecords ? "exclamationmark.triangle" : "archivebox",
+                            description: hasUnreadableRecords ? "查看下方的扫描提示，了解需要核查的批次。" : "停用和目录整理记录会按批次显示。")
                 .modifier(ShelfCard())
         }
     }

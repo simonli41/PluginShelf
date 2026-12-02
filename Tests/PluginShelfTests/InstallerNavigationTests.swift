@@ -23,7 +23,14 @@ func installerNavigationAndActionsInSameWindow() async throws {
     let suite = "test.PluginShelf.nativeNavigation." + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
-    let plugins = Model(defaults: defaults)
+    let physical = try #require(realpath(root.path, nil))
+    defer { free(physical) }
+    let fixture = URL(fileURLWithPath: String(cString: physical), isDirectory: true)
+    let layout = Layout(user: fixture.appendingPathComponent("User Library"),
+                        system: fixture.appendingPathComponent("Library"),
+                        applications: fixture.appendingPathComponent("Applications"),
+                        store: fixture.appendingPathComponent("Plugin State"))
+    let plugins = Model(layout: layout, defaults: defaults)
     for (name, format) in [("Button 2", Format.clap), ("Button 10", .vst3)] {
         plugins.inventory.plugins.append(Plugin(path: "/" + name, name: name, format: format, scope: "当前用户",
                                                 version: "1.0", bundleID: name, modified: Date(), link: false))
@@ -321,4 +328,63 @@ func installerNavigationAndActionsInSameWindow() async throws {
     #expect(try await searchReceipts("SECONDARY") == 1)
     #expect(try await searchReceipts("eChO RoOm") == 1)
     #expect(plugins.selectedPackage == nil && plugins.packageSelection.isEmpty)
+
+    func recoveryText() throws -> String {
+        try textCandidates(in: host).map(\.string).joined().filter { !$0.isWhitespace }
+    }
+    func waitForRecoveryView() async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while plugins.busy != nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        try #require(plugins.busy == nil && plugins.message == nil)
+        try await Task.sleep(for: .milliseconds(250))
+    }
+    plugins.page = .vault
+    try await waitForRecoveryView()
+    #expect(try recoveryText().contains("恢复区是空的"))
+
+    let damagedBatch = layout.store.appendingPathComponent("Batches").appendingPathComponent(UUID().uuidString)
+    let manifest = damagedBatch.appendingPathComponent("manifest.json")
+    let damagedBytes = Data("{".utf8)
+    try fm.createDirectory(at: damagedBatch, withIntermediateDirectories: true)
+    try damagedBytes.write(to: manifest)
+    plugins.refresh()
+    try await waitForRecoveryView()
+    #expect(plugins.history.isEmpty && plugins.historyWarnings.count == 1)
+    let unreadable = try recoveryText()
+    #expect(unreadable.contains("恢复记录无法读取") && !unreadable.contains("恢复区是空的"), "\(unreadable)")
+    try press(suffix: "条扫描提示")
+    try await Task.sleep(for: .milliseconds(250))
+    let recoverySheet = try #require(window.attachedSheet)
+    let sheetHost = try #require(recoverySheet.contentView)
+    let warningDetails = try textCandidates(in: sheetHost).map(\.string).joined().filter { !$0.isWhitespace }
+    #expect(warningDetails.contains("无法读取批次"))
+    try press(suffix: "完成", in: recoverySheet)
+    try await Task.sleep(for: .milliseconds(250))
+
+    let recoverablePlugin = layout.root(.vst3, user: true).appendingPathComponent("Recover Fixture.vst3")
+    let fixtureBytes = Data("recovery fixture".utf8)
+    let payload = recoverablePlugin.appendingPathComponent("fixture")
+    try fm.createDirectory(at: recoverablePlugin, withIntermediateDirectories: true)
+    try fixtureBytes.write(to: payload)
+    let recoveryBatch = try Vault(layout).stage([Candidate(recoverablePlugin.path)])
+    plugins.refresh()
+    try await waitForRecoveryView()
+    #expect(plugins.history.map(\.id) == [recoveryBatch.id] && plugins.historyWarnings.count == 1)
+    let partial = try recoveryText()
+    #expect(partial.contains("个操作批次无法读取") && partial.contains("RecoverFixture.vst3"), "\(partial)")
+    try press(suffix: "全选可恢复项")
+    try await Task.sleep(for: .milliseconds(150))
+    try press(suffix: "恢复原位")
+    try await waitForRecoveryView()
+    #expect(try Data(contentsOf: payload) == fixtureBytes)
+    #expect(plugins.history.first?.entries.first?.state == .restored)
+    #expect(try Data(contentsOf: manifest) == damagedBytes)
+
+    try fm.removeItem(at: damagedBatch)
+    plugins.refresh()
+    try await waitForRecoveryView()
+    #expect(plugins.historyWarnings.isEmpty)
+    #expect(try !recoveryText().contains("无法读取"))
 }

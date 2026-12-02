@@ -293,3 +293,13 @@
 整理 12 项时，分类和收藏各自的变更通知由 24 次降至 1 次。恢复其中 6 项时，各自由 12 次降至 1 次。重复恢复同一批已完成的项目时，各自由 6 次降至 0 次。
 
 本机 macOS 15.5 的 73 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 所含 App 文件的校验值一致，双架构 App 签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮增加 2,745 字节（0.066%），PKG 增加 2,338 字节（0.056%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+### 12:45 定时迭代
+
+核对开发分支、发布记录、GitHub Issues、PR 和公开反馈。本轮基于 0.5.0 构建 18 的 `4c9e7d0`。 [上游提交](https://github.com/simonli41/PluginShelf/commit/4c9e7d0f14405df347dbf735d3ad805d95fc089e)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 在恢复区显示无法读取的批次 | 临时使用损坏的批次记录复现。没有可读取的批次时，旧版会显示「恢复区是空的」。 | 复用空状态组件与扫描提示。所有批次都无法读取时显示原因入口，有正常批次时显示无法读取的数量。原生窗口验证了空恢复区、提示明细、恢复正常批次及重新扫描后提示消失。恢复后的临时插件内容和用于核查的损坏记录均通过字节对照。 |
+
+本机 macOS 15.5 的 73 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 所含 App 文件的校验值一致，双架构 App 签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮增加 4,144 字节（0.099%），PKG 增加 5,105 字节（0.122%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
