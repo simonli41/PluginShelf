@@ -197,16 +197,27 @@ func installerNavigationAndActionsInSameWindow() async throws {
     func verifyArchiveWarning(_ title: String, messageContains text: String) async throws {
         try #require(await installers.readSnapshot())
         #expect(!installers.archiveExists && installers.snapshot?.history.count == 1)
+        for page in [ShelfPage.history, .archive] {
+            if installers.page != page { try press(suffix: page.rawValue) }
+            try await Task.sleep(for: .milliseconds(250))
+            try #require(installers.page == page)
+            if page == .archive {
+                let labels = try textCandidates(in: host).map(\.string).joined().filter { !$0.isWhitespace }
+                #expect(!labels.contains("归档为空") && !labels.contains("0项结果"), "归档不可用时的窗口文字 \(labels)")
+            }
+            try press(suffix: title)
+            try await Task.sleep(for: .milliseconds(250))
+            let issueSheet = try #require(window.attachedSheet)
+            let archiveIssue = try #require(installers.presentedIssues)
+            #expect(archiveIssue.title == title)
+            #expect(archiveIssue.issues.first?.message.contains(text) == true)
+            try press(suffix: "完成", in: issueSheet)
+            try await Task.sleep(for: .milliseconds(250))
+            #expect(window.attachedSheet == nil)
+        }
+        try press(suffix: "整理记录")
         try await Task.sleep(for: .milliseconds(250))
-        try press(suffix: title)
-        try await Task.sleep(for: .milliseconds(250))
-        let issueSheet = try #require(window.attachedSheet)
-        let archiveIssue = try #require(installers.presentedIssues)
-        #expect(archiveIssue.title == title)
-        #expect(archiveIssue.issues.first?.message.contains(text) == true)
-        try press(suffix: "完成", in: issueSheet)
-        try await Task.sleep(for: .milliseconds(250))
-        #expect(window.attachedSheet == nil)
+        try #require(installers.page == .history)
     }
 
     let archive = downloads.appendingPathComponent(ShelfLocations.archiveName, isDirectory: false)
@@ -256,6 +267,11 @@ func installerNavigationAndActionsInSameWindow() async throws {
     #expect(InstallerStorageWarning(installers.snapshot) == nil)
 
     try await Task.sleep(for: .milliseconds(250))
+    try press(suffix: "已归档")
+    try await Task.sleep(for: .milliseconds(250))
+    try #require(installers.page == .archive)
+    let emptyArchive = try textCandidates(in: host).map(\.string).joined().filter { !$0.isWhitespace }
+    #expect(emptyArchive.contains("归档为空"), "实际空归档的窗口文字 \(emptyArchive)")
     try press(suffix: "待整理")
     try await Task.sleep(for: .milliseconds(250))
     installers.setChecked(true, for: extra)

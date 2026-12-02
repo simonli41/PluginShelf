@@ -15,13 +15,15 @@ struct InstallerFilesView: View {
         let items = rows.map(\.item)
         let checked = rows.count(where: \.isChecked)
         let selected = items.first { $0.id == model.selectedItemID }
+        let storageWarning = InstallerStorageWarning(model.snapshot)
+        let archiveWarning = page == .archive && !model.archiveExists ? storageWarning : nil
         GeometryReader { geometry in
             let inspectorWidth = min(270, max(220, geometry.size.width * 0.35))
             let tableWidth = geometry.size.width - (showInspector ? inspectorWidth + ShelfMetrics.gap : 0)
             VStack(alignment: .leading, spacing: ShelfMetrics.gap) {
                 commandBar
                 HStack(spacing: ShelfMetrics.gap) {
-                    fileTable(rows, compact: tableWidth < 470)
+                    fileTable(rows, compact: tableWidth < 470, archiveWarning: archiveWarning)
                         .frame(minWidth: 0, maxWidth: .infinity)
                     if showInspector {
                         InstallerFileInspector(item: selected, page: page, compact: inspectorWidth < 240)
@@ -31,9 +33,9 @@ struct InstallerFilesView: View {
                 }
                 .frame(maxHeight: .infinity)
                 .animation(reduceMotion ? nil : ShelfMotion.spatial, value: showInspector)
-                status
+                if archiveWarning == nil { status(storageWarning) }
                 InstallerFeedback()
-                footer(items, checked: checked)
+                if archiveWarning == nil { footer(items, checked: checked) }
             }
         }
         .onChange(of: model.searchRequest, initial: true) { _, request in
@@ -121,7 +123,7 @@ struct InstallerFilesView: View {
         return scope.rawValue
     }
 
-    private func fileTable(_ rows: [InstallerFileRow], compact: Bool) -> some View {
+    private func fileTable(_ rows: [InstallerFileRow], compact: Bool, archiveWarning: InstallerStorageWarning?) -> some View {
         Table(rows, selection: $model.selectedItemID, sortOrder: $model.fileSort.tableSortOrder) {
             if showsChecks {
                 TableColumn(Text("勾选").shelfType(.label), sortUsing: ShelfOrder.checked.comparator) { row in
@@ -186,7 +188,9 @@ struct InstallerFilesView: View {
         .alternatingRowBackgrounds(.disabled)
         .scrollContentBackground(.hidden)
         .overlay {
-            if rows.isEmpty { emptyState }
+            if rows.isEmpty {
+                if let archiveWarning { archiveWarning } else { emptyState }
+            }
         }
         .modifier(ShelfCard())
         .contextMenu(forSelectionType: String.self) { ids in
@@ -259,8 +263,8 @@ struct InstallerFilesView: View {
     }
 
     @ViewBuilder
-    private var status: some View {
-        if let warning = InstallerStorageWarning(model.snapshot) {
+    private func status(_ warning: InstallerStorageWarning?) -> some View {
+        if let warning {
             warning
         } else if page == .inbox && model.scope == .review && model.format != .audioPlugins {
             Label("核对识别依据后，手动勾选需要归档的项目。", systemImage: "info.circle")
