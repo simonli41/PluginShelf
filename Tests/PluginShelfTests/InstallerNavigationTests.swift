@@ -250,4 +250,30 @@ func installerNavigationAndActionsInSameWindow() async throws {
     sidebar.selectRowIndexes(IndexSet(integer: libraryRow), byExtendingSelection: false)
     try await Task.sleep(for: .milliseconds(250))
     #expect(plugins.page == .library && host.window === window)
+
+    plugins.receipts = [
+        Receipt(id: "test.fixture.edition", version: "1", date: nil, base: "/", plugins: ["/fixture/Écho Room.vst3"]),
+        Receipt(id: "test.fixture.secondary", version: "2", date: nil, base: "/", plugins: ["/fixture/Other Keys.clap"]),
+        Receipt(id: "test.fixture.ignored", version: "1", date: nil, base: "/", plugins: ["/fixture/Echo Room.component"]),
+    ]
+    plugins.ignored.insert("test.fixture.ignored")
+    sidebar.selectRowIndexes(IndexSet(integer: libraryRow + 1), byExtendingSelection: false)
+    try await Task.sleep(for: .milliseconds(350))
+    try #require(plugins.page == .receipts)
+    func visibleReceiptCount() -> Int {
+        views(host).compactMap { $0 as? NSTableView }.filter { $0 !== sidebar }
+            .reduce(0) { $0 + $1.numberOfRows }
+    }
+    #expect(visibleReceiptCount() == 2)
+    func searchReceipts(_ text: String) async throws -> Int {
+        let field = try #require(views(host).compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        try #require(window.makeFirstResponder(field))
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        try await Task.sleep(for: .milliseconds(250))
+        return visibleReceiptCount()
+    }
+    #expect(try await searchReceipts("SECONDARY") == 1)
+    #expect(try await searchReceipts("  eChO RoOm  ") == 1)
 }

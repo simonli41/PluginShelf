@@ -183,6 +183,16 @@ private final class Fixture {
     #expect(f.fm.fileExists(atPath: outsider.path))
 }
 
+@Test func receiptSearchMatchesPackageIDsAndRecordedPluginNames() {
+    let receipt = Receipt(id: "test.fixture.edition", version: "1", date: nil, base: "/",
+                          plugins: ["/fixture/Legacy Folder/Écho Room.vst3", "/fixture/空间效果.component"])
+    #expect(receipt.matchesSearch(""))
+    #expect(receipt.matchesSearch("EDITION"))
+    #expect(receipt.matchesSearch("echo room"))
+    #expect(receipt.matchesSearch("空间效果"))
+    #expect(!receipt.matchesSearch("Legacy Folder"))
+}
+
 @Test func snapshotIdentifiesChangedFieldsAndHandlesRepeatedPaths() throws {
     let f = try Fixture()
     let bundle = try f.plugin()

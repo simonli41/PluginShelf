@@ -47,14 +47,15 @@ struct ReceiptView: View {
     }
 
     private var receiptIndex: some View {
+        let query = find.trimmingCharacters(in: .whitespacesAndNewlines)
         let receipts = m.receipts.filter {
-            !m.ignored.contains($0.id) && (find.isEmpty || $0.id.localizedCaseInsensitiveContains(find))
+            !m.ignored.contains($0.id) && $0.matchesSearch(query)
         }
         return VStack(alignment: .leading, spacing: 8) {
-            ShelfSearchField(text: $find, prompt: "查找安装包", label: "查找安装收据")
+            ShelfSearchField(text: $find, prompt: "包标识或插件名", label: "查找安装收据")
                 .padding(.horizontal, 11).padding(.top, 11)
             if receipts.isEmpty {
-                ShelfEmptyState(title: find.isEmpty ? "没有可显示的收据" : "没有匹配的收据", symbol: "doc.text.magnifyingglass")
+                ShelfEmptyState(title: query.isEmpty ? "没有可显示的收据" : "没有匹配的收据", symbol: "doc.text.magnifyingglass")
             } else {
                 List(receipts, selection: $m.selectedPackage) { receipt in
                     let selected = m.selectedPackage == receipt.id

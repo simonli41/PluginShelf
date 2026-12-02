@@ -6,6 +6,12 @@ public struct Receipt: Identifiable, Hashable, Sendable {
     public let date: Date?
     public let base: String
     public let plugins: [String]
+
+    package func matchesSearch(_ query: String) -> Bool {
+        query.isEmpty || id.localizedCaseInsensitiveContains(query) || plugins.contains { path in
+            (path as NSString).lastPathComponent.localizedStandardContains(query)
+        }
+    }
 }
 
 public enum Role: String, Codable, Sendable {
