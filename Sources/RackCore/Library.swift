@@ -47,6 +47,7 @@ public struct Identity: Codable, Equatable, Sendable {
 }
 
 public struct Plugin: Identifiable, Codable, Hashable, Sendable {
+    public static let unknownVersion = "—"
     public var id: String { path }
     public let path: String
     public let name: String
@@ -147,7 +148,7 @@ public func scan(_ layout: Layout) -> Inventory {
                                                fileCreated: created, parentFolders: parentFolders)
                 let version = clean(info["CFBundleShortVersionString"] as? String)
                     ?? clean(info["CFBundleVersion"] as? String)
-                    ?? clean(module["Version"] as? String) ?? "—"
+                    ?? clean(module["Version"] as? String) ?? Plugin.unknownVersion
                 result.plugins.append(Plugin(path: url.path, name: name,
                     format: format, scope: user ? "当前用户" : "全机",
                     version: version,

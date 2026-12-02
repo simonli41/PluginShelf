@@ -413,3 +413,13 @@
 以含 128 个资源文件的 4 MiB 临时 VST3 插件测量同名失败路径。每版九组，取每组五次的平均耗时再取中位数，耗时由 14.54 毫秒降至 0.20 毫秒。
 
 本机 macOS 15.5 的 74 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 所含 App 文件的校验值一致，双架构 App 签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮增加 675 字节（0.016%），PKG 增加 516 字节（0.012%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+### 18:54 定时迭代
+
+核对开发分支、发布记录和仓库反馈。本轮基于 0.5.0 构建 18 的 `4c9e7d0`。 [上游提交](https://github.com/simonli41/PluginShelf/commit/4c9e7d0f14405df347dbf735d3ad805d95fc089e)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 将缺少版本号的插件排在版本列表末尾 | 用临时插件清单复现。旧版升序时会把显示「—」的插件放在实际版本号前面，打开已存的升序检索时同样如此。 | 版本升序和降序都将缺少版本号的记录放在末尾。已有版本按数字顺序比较，无版本号的记录按插件名称排列。回归覆盖 2.2 与 2.10、多个未知版本、已存检索恢复顺序，并在原生窗口实际点击版本表头验证两个方向。 |
+
+本机 macOS 15.5 的 74 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 所含 App 文件的校验值一致，双架构 App 签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮减少 642 字节（0.015%），PKG 减少 548 字节（0.013%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)

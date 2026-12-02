@@ -99,6 +99,9 @@ extension Model {
         let search = CatalogQuery(query)
         let vendor = catalogFilter.vendor.map(VendorCatalog.canonicalName)
         let matchesDate = catalogFilter.period.dateMatcher(relativeTo: Date())
+        let sort = catalogSort
+        let sortingByDate = sort.keyPath == \CatalogItem.date
+        let sortingByVersion = sort.keyPath == \CatalogItem.plugin.version
         return all.filter { item in
             (format == nil || format == item.plugin.format) &&
             (scope == "全部位置" || item.plugin.scope == scope) &&
@@ -112,10 +115,15 @@ extension Model {
             (focusedFamily == nil || focusedFamily == item.familyKey) &&
             matchesDate(item.date) && search.matches(item)
         }.sorted { a, b in
-            if catalogSort.keyPath == \CatalogItem.date, (a.date == nil) != (b.date == nil) {
+            if sortingByDate, (a.date == nil) != (b.date == nil) {
                 return a.date != nil
             }
-            let result = catalogSort.compare(a, b)
+            if sortingByVersion {
+                let aHasVersion = a.plugin.version != Plugin.unknownVersion
+                let bHasVersion = b.plugin.version != Plugin.unknownVersion
+                if aHasVersion != bHasVersion { return aHasVersion }
+            }
+            let result = sort.compare(a, b)
             if result != .orderedSame { return result == .orderedAscending }
             let names = a.plugin.name.localizedStandardCompare(b.plugin.name)
             return names == .orderedSame ? a.id < b.id : names == .orderedAscending

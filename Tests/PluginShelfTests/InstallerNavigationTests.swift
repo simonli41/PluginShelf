@@ -31,9 +31,9 @@ func installerNavigationAndActionsInSameWindow() async throws {
                         applications: fixture.appendingPathComponent("Applications"),
                         store: fixture.appendingPathComponent("Plugin State"))
     let plugins = Model(layout: layout, defaults: defaults)
-    for (name, format) in [("Button 2", Format.clap), ("Button 10", .vst3)] {
+    for (name, format, version) in [("Button 2", Format.clap, "2.2"), ("Button 10", .vst3, Plugin.unknownVersion)] {
         plugins.inventory.plugins.append(Plugin(path: "/" + name, name: name, format: format, scope: "当前用户",
-                                                version: "1.0", bundleID: name, modified: Date(), link: false))
+                                                version: version, bundleID: name, modified: Date(), link: false))
     }
     plugins.selected = ["/Button 2"]
     plugins.inventoryReady = true
@@ -77,6 +77,11 @@ func installerNavigationAndActionsInSameWindow() async throws {
     _ = try await clickHeader("格式")
     #expect(plugins.catalogOrder == .format && plugins.selected == ["/Button 2"])
     #expect(!catalogTable.sortDescriptors.isEmpty)
+    _ = try await clickHeader("版本")
+    let versionDirection = plugins.catalogSort.order
+    #expect(plugins.catalogOrder == .version && plugins.visibleCatalog.map(\.id) == ["/Button 2", "/Button 10"])
+    _ = try await clickHeader("版本")
+    #expect(plugins.catalogSort.order != versionDirection && plugins.visibleCatalog.map(\.id) == ["/Button 2", "/Button 10"])
     let pluginSearch = try #require(views(host).compactMap { $0 as? NSTextField }.first { $0.isEditable })
     try #require(window.makeFirstResponder(pluginSearch))
     let pluginSearchEditor = try #require(pluginSearch.currentEditor() as? NSTextView)
