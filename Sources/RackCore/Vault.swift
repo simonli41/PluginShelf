@@ -258,6 +258,11 @@ public struct Vault: Sendable {
                     batch.entries[i].note = ""
                 } catch let error as POSIXError where !trash && error.code == .EEXIST {
                     batch.entries[i].note = "原位置已有同名项目。移开该项目后，可再次恢复。"
+                } catch let error as POSIXError where !trash && (error.code == .ENOENT || error.code == .ENOTDIR) {
+                    let folder = URL(fileURLWithPath: item.original).deletingLastPathComponent().path
+                    let folderAvailable = (try? Identity.read(folder).isDirectory) == true
+                    batch.entries[i].note = folderAvailable ? error.localizedDescription
+                        : "原位置的文件夹不可用。恢复以下文件夹后再试。\n" + folder
                 } catch { batch.entries[i].note = error.localizedDescription }
                 try save(batch)
             }

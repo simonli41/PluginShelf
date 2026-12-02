@@ -115,6 +115,25 @@ private final class Fixture {
     #expect(try Data(contentsOf: executable) == reinstalled)
     let movedAside = f.root.appendingPathComponent("Reinstalled.vst3")
     try f.fm.moveItem(at: p, to: movedAside)
+
+    let originalFolder = p.deletingLastPathComponent()
+    let parkedFolder = f.root.appendingPathComponent("Parked Plugin Folder")
+    let folderNote = "原位置的文件夹不可用。恢复以下文件夹后再试。\n" + originalFolder.path
+    try f.fm.moveItem(at: originalFolder, to: parkedFolder)
+    let missingFolder = try vault.finish(batch.id, entries: ids, trash: false)
+    #expect(missingFolder.entries[0].state == .stored && missingFolder.entries[0].note == folderNote)
+    #expect(!f.fm.fileExists(atPath: originalFolder.path))
+
+    let occupied = Data("fixture occupying the original folder".utf8)
+    try occupied.write(to: originalFolder)
+    let occupiedFolder = try vault.finish(batch.id, entries: ids, trash: false)
+    #expect(occupiedFolder.entries[0].state == .stored && occupiedFolder.entries[0].note == folderNote)
+    #expect(try Data(contentsOf: originalFolder) == occupied)
+    let vaultExecutable = vault.payload(batch.id, batch.entries[0]).appendingPathComponent("Contents/MacOS/Echo")
+    #expect(try Data(contentsOf: vaultExecutable) == Data("fixture".utf8))
+    try f.fm.removeItem(at: originalFolder)
+    try f.fm.moveItem(at: parkedFolder, to: originalFolder)
+
     let restored = try vault.finish(batch.id, entries: ids, trash: false)
     #expect(restored.entries[0].state == .restored && restored.entries[0].note.isEmpty)
     #expect(try Data(contentsOf: executable) == Data("fixture".utf8))
