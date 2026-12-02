@@ -202,11 +202,42 @@ private final class Fixture {
     let before = Snapshot(scan(f.layout).plugins)
     let copy = try installLocal(p, layout: f.layout)
     #expect(f.fm.fileExists(atPath: p.path))
-    #expect(throws: (any Error).self) { try installLocal(p, layout: f.layout) }
+    try Data("replacement".utf8).write(to: p.appendingPathComponent("Contents/MacOS/Echo"))
+    let root = copy.deletingLastPathComponent()
+    let directory = open(root.path, O_EVTONLY | O_CLOEXEC)
+    try #require(directory >= 0)
+    defer { close(directory) }
+    let events = kqueue()
+    try #require(events >= 0)
+    defer { close(events) }
+    var watch = kevent(ident: UInt(directory), filter: Int16(EVFILT_VNODE), flags: UInt16(EV_ADD | EV_CLEAR),
+                       fflags: UInt32(NOTE_WRITE), data: 0, udata: nil)
+    try #require(kevent(events, &watch, 1, nil, 0, nil) == 0)
+    do {
+        _ = try installLocal(p, layout: f.layout)
+        Issue.record("An existing plug-in must block a second installation")
+    } catch {
+        #expect(error.localizedDescription == "安装位置已有同名插件。\n" + copy.path)
+    }
+    var change = kevent()
+    var immediate = timespec()
+    #expect(kevent(events, nil, 0, &change, 1, &immediate) == 0)
+    #expect(try Data(contentsOf: copy.appendingPathComponent("Contents/MacOS/Echo")) == Data("fixture".utf8))
     let after = Snapshot(scan(f.layout).plugins)
     #expect(after.changes(from: before) == ["＋ 新增  " + copy.path])
     #expect(before.changes(from: after) == ["− 移除  " + copy.path])
     #expect(after.changes(from: after).isEmpty)
+
+    let linkSource = try f.plugin("Link.vst3", at: f.root)
+    let link = root.appendingPathComponent(linkSource.lastPathComponent)
+    try f.fm.createSymbolicLink(at: link, withDestinationURL: f.root.appendingPathComponent("Missing.vst3"))
+    do {
+        _ = try installLocal(linkSource, layout: f.layout)
+        Issue.record("A dangling symbolic link must block installation")
+    } catch {
+        #expect(error.localizedDescription == "安装位置已有同名插件。\n" + link.path)
+    }
+    #expect(try Identity.read(link.path).isLink)
 }
 
 @Test func receiptRelativePathsAndOutsideRoots() throws {

@@ -257,9 +257,19 @@ public func installLocal(_ source: URL, layout: Layout) throws -> URL {
     let canonical = source.resolvingSymlinksInPath().standardizedFileURL.path
     guard !below(root.path, canonical), root.path != canonical else { throw ShelfError("来源目录包含安装目标") }
     try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    let conflict = ShelfError("安装位置已有同名插件。\n" + dest.path)
+    do {
+        _ = try Identity.read(dest.path)
+        throw conflict
+    } catch let error as POSIXError where error.code == .ENOENT { }
+
     let temp = root.appendingPathComponent(".pluginshelf-" + UUID().uuidString)
     defer { try? fm.removeItem(at: temp) }
     try fm.copyItem(at: source, to: temp)
-    guard renamex_np(temp.path, dest.path, UInt32(RENAME_EXCL)) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    guard renamex_np(temp.path, dest.path, UInt32(RENAME_EXCL)) == 0 else {
+        let code = errno
+        if code == EEXIST { throw conflict }
+        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
     return dest
 }
