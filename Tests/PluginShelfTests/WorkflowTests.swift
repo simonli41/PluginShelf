@@ -254,6 +254,24 @@ private func settle(_ model: Model) async throws {
     model.clearSearch()
     let missing = try #require(model.inventory.plugins.first { $0.name == "Glass Chorus" })
     let present = try #require(model.inventory.plugins.first { $0.name == "Copper Delay" && $0.format == .vst3 })
+    let protectedChild = URL(fileURLWithPath: present.path).appendingPathComponent("Contents/Info.plist").path
+    model.details.candidates = try [Candidate(present.path), Candidate(missing.path)]
+    model.packageSelection = [present.path, missing.path]
+    model.protect([protectedChild], add: true)
+    #expect(model.packageSelection == [missing.path])
+    model.previewPackage()
+    try await settle(model)
+    let receiptPreview = try #require(model.plan)
+    #expect(receiptPreview.receipt && receiptPreview.items.map(\.path) == [missing.path])
+    model.plan = nil
+    model.protect([missing.path], add: true)
+    #expect(model.packageSelection.isEmpty)
+    model.previewPackage()
+    #expect(model.plan == nil && model.busy == nil)
+    model.protect([protectedChild, missing.path], add: false)
+    #expect(model.packageSelection.isEmpty)
+    model.details = PackageDetails()
+
     let missingURL = URL(fileURLWithPath: missing.path)
     let parked = dir.appendingPathComponent("Moved Chorus.vst3")
     try FileManager.default.moveItem(at: missingURL, to: parked)

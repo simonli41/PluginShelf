@@ -368,6 +368,13 @@ func installerNavigationAndActionsInSameWindow() async throws {
     }
     #expect(try await searchReceipts("  eChO RoOm  ") == 1)
     #expect(plugins.selectedPackage == selectedReceipt.id && plugins.packageSelection == Set(selectedReceipt.plugins))
+    plugins.protect(["/fixture"], add: true)
+    try await Task.sleep(for: .milliseconds(250))
+    let protectedReceiptText = try textCandidates(in: host).map(\.string).joined().filter { !$0.isWhitespace }
+    #expect(plugins.packageSelection.isEmpty && protectedReceiptText.contains("预览0项"), "\(protectedReceiptText)")
+    plugins.protect(["/fixture"], add: false)
+    #expect(plugins.packageSelection.isEmpty)
+    plugins.packageSelection = Set(selectedReceipt.plugins)
     #expect(try await searchReceipts("unmatched fixture") == 0)
     #expect(plugins.selectedPackage == nil && plugins.packageSelection.isEmpty)
     let receiptText = try textCandidates(in: host).map(\.string).joined().filter { !$0.isWhitespace }

@@ -100,7 +100,13 @@ final class Model: ObservableObject {
         return path.hasPrefix(userLibrary + "/") ? "~/Library" + path.dropFirst(userLibrary.count) : path
     }
     func protect(_ paths: [String], add: Bool) {
-        if add { filters.formUnion(paths) } else { filters.subtract(paths) }
+        if add {
+            filters.formUnion(paths)
+            let unprotected = packageSelection.filter { !locked($0) }
+            if unprotected != packageSelection { packageSelection = unprotected }
+        } else {
+            filters.subtract(paths)
+        }
         defaults.set(Array(filters).sorted(), forKey: "protectedPaths")
     }
     func locked(_ path: String) -> Bool {
