@@ -142,16 +142,22 @@ public struct CatalogQuery {
         let value: String
         let negative: Bool
         let dayInterval: DateInterval?
+        let canonicalVendor: String?
 
         init(field: String, value: String, negative: Bool) {
             self.field = field
             self.value = value
             self.negative = negative
             switch field {
+            case "vendor", "厂家", "厂商":
+                dayInterval = nil
+                canonicalVendor = VendorCatalog.recognizedName(value)
             case "after", "before", "date", "晚于", "早于", "日期":
                 dayInterval = day(value).flatMap { Calendar.current.dateInterval(of: .day, for: $0) }
+                canonicalVendor = nil
             default:
                 dayInterval = nil
+                canonicalVendor = nil
             }
         }
     }
@@ -193,6 +199,7 @@ public struct CatalogQuery {
     }
 
     public func matches(_ item: CatalogItem) -> Bool {
+        guard !terms.isEmpty else { return true }
         let p = item.plugin
         let all = [p.name, p.bundleID, p.path, p.version, p.format.rawValue, item.vendor, item.family,
                    item.variant ?? "", item.kind.rawValue] + item.kind.synonyms + (p.metadata?.tags ?? [])
@@ -200,7 +207,7 @@ public struct CatalogQuery {
             var fields: [String]
             switch term.field {
             case "vendor", "厂家", "厂商":
-                if let brand = VendorCatalog.recognizedName(term.value) {
+                if let brand = term.canonicalVendor {
                     return (VendorCatalog.canonicalName(item.vendor) == brand) != term.negative
                 }
                 fields = [item.vendor]
