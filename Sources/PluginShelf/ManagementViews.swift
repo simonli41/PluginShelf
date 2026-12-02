@@ -306,6 +306,15 @@ struct SnapshotView: View {
                 ShelfEmptyState(title: "相对基准没有变化", symbol: "equal.circle")
                     .modifier(ShelfCard())
             } else {
+                let counts = changes.reduce(into: (added: 0, removed: 0, modified: 0)) { counts, change in
+                    switch change.kind {
+                    case .added: counts.added += 1
+                    case .removed: counts.removed += 1
+                    case .modified: counts.modified += 1
+                    }
+                }
+                Text("新增 \(counts.added) · 移除 \(counts.removed) · 变更 \(counts.modified)")
+                    .shelfType(.label).foregroundStyle(colors.muted).monospacedDigit()
                 List(changes) { change in
                     changeRow(change)
                 }.shelfList()

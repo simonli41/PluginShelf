@@ -544,4 +544,29 @@ func installerNavigationAndActionsInSameWindow() async throws {
     #expect(window.attachedSheet == nil && plugins.plan == nil)
     #expect(try Data(contentsOf: payload) == fixtureBytes)
     #expect(try Data(contentsOf: parkedPlugin.appendingPathComponent("fixture")) == fixtureBytes)
+
+    try fm.moveItem(at: parkedPlugin, to: secondPlugin)
+    plugins.refresh()
+    try await waitForRecoveryView()
+    sidebar.selectRowIndexes(IndexSet(integer: sidebar.numberOfRows - 1), byExtendingSelection: false)
+    try await Task.sleep(for: .milliseconds(250))
+    try #require(plugins.page == .snapshots)
+    try press(suffix: "记录当前清单")
+    try await Task.sleep(for: .milliseconds(250))
+    let baseline = try #require(plugins.baseline)
+    try #require(baseline.plugins.count == 2)
+    let unchanged = try textCandidates(in: host).map(\.string).joined().filter { !$0.isWhitespace }
+    #expect(unchanged.contains("相对基准没有变化"))
+
+    let previousDate = try #require(baseline.plugins.first { $0.path == recoverablePlugin.path }).modified
+    try fm.setAttributes([.modificationDate: previousDate.addingTimeInterval(60)], ofItemAtPath: recoverablePlugin.path)
+    try fm.moveItem(at: secondPlugin, to: parkedPlugin)
+    for name in ["New One.vst3", "New Two.vst3"] {
+        try fm.createDirectory(at: recoveryRoot.appendingPathComponent(name), withIntermediateDirectories: false)
+    }
+    plugins.refresh()
+    try await waitForRecoveryView()
+    try #require(plugins.differences.count == 4)
+    let comparison = try textCandidates(in: host).map(\.string).joined().filter { !$0.isWhitespace }
+    #expect(comparison.contains("新增2") && comparison.contains("移除1") && comparison.contains("变更1"), "对比页窗口文字 \(comparison)")
 }
