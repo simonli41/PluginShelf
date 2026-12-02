@@ -332,12 +332,12 @@ func installerNavigationAndActionsInSameWindow() async throws {
     func recoveryText() throws -> String {
         try textCandidates(in: host).map(\.string).joined().filter { !$0.isWhitespace }
     }
-    func waitForRecoveryView() async throws {
+    func waitForRecoveryView(allowingMessage: Bool = false) async throws {
         let deadline = ContinuousClock.now + .seconds(10)
         while plugins.busy != nil && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(30))
         }
-        try #require(plugins.busy == nil && plugins.message == nil)
+        try #require(plugins.busy == nil && (allowingMessage || plugins.message == nil))
         try await Task.sleep(for: .milliseconds(250))
     }
     plugins.page = .vault
@@ -363,23 +363,57 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try press(suffix: "完成", in: recoverySheet)
     try await Task.sleep(for: .milliseconds(250))
 
-    let recoverablePlugin = layout.root(.vst3, user: true).appendingPathComponent("Recover Fixture.vst3")
+    let recoveryRoot = layout.root(.vst3, user: true)
+    let recoverablePlugin = recoveryRoot.appendingPathComponent("Recover Fixture.vst3")
+    let secondPlugin = recoveryRoot.appendingPathComponent("Second Fixture.vst3")
     let fixtureBytes = Data("recovery fixture".utf8)
     let payload = recoverablePlugin.appendingPathComponent("fixture")
+    let secondPayload = secondPlugin.appendingPathComponent("fixture")
+    for file in [payload, secondPayload] {
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fixtureBytes.write(to: file)
+    }
+    let recoveryBatch = try Vault(layout).stage([Candidate(recoverablePlugin.path), Candidate(secondPlugin.path)])
+    let replacementBytes = Data("reinstalled fixture".utf8)
     try fm.createDirectory(at: recoverablePlugin, withIntermediateDirectories: true)
-    try fixtureBytes.write(to: payload)
-    let recoveryBatch = try Vault(layout).stage([Candidate(recoverablePlugin.path)])
+    try replacementBytes.write(to: payload)
     plugins.refresh()
     try await waitForRecoveryView()
     #expect(plugins.history.map(\.id) == [recoveryBatch.id] && plugins.historyWarnings.count == 1)
     let partial = try recoveryText()
     #expect(partial.contains("个操作批次无法读取") && partial.contains("RecoverFixture.vst3"), "\(partial)")
+
+    func restoreEntry(at row: Int) async throws {
+        let table = try #require(views(host).compactMap { $0 as? NSTableView }.first { $0 !== sidebar && $0.numberOfRows == 2 })
+        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        try await Task.sleep(for: .milliseconds(150))
+        try press(suffix: "恢复原位")
+        try await waitForRecoveryView(allowingMessage: true)
+    }
+    try await restoreEntry(at: 0)
+    #expect(plugins.message?.contains("原位置已有同名项目") == true)
+    #expect(try Data(contentsOf: payload) == replacementBytes)
+    plugins.message = nil
+    try await Task.sleep(for: .milliseconds(250))
+
+    try await restoreEntry(at: 1)
+    #expect(plugins.message == nil)
+    #expect(try Data(contentsOf: secondPayload) == fixtureBytes)
+    #expect(plugins.history.first?.entries.first?.state == .stored)
+    #expect(plugins.history.first?.entries.first?.note.contains("原位置已有同名项目") == true)
+    plugins.message = nil
+    try await Task.sleep(for: .milliseconds(250))
+
+    let movedAside = fixture.appendingPathComponent("Reinstalled.vst3")
+    try fm.moveItem(at: recoverablePlugin, to: movedAside)
     try press(suffix: "全选可恢复项")
     try await Task.sleep(for: .milliseconds(150))
     try press(suffix: "恢复原位")
     try await waitForRecoveryView()
     #expect(try Data(contentsOf: payload) == fixtureBytes)
+    #expect(try Data(contentsOf: movedAside.appendingPathComponent("fixture")) == replacementBytes)
     #expect(plugins.history.first?.entries.first?.state == .restored)
+    #expect(plugins.history.first?.entries.first?.note.isEmpty == true)
     #expect(try Data(contentsOf: manifest) == damagedBytes)
 
     try fm.removeItem(at: damagedBatch)

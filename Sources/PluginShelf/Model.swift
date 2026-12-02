@@ -201,7 +201,7 @@ final class Model: ObservableObject {
                 guard entry.state == .organized, let destination = entry.organizedPath else { return nil }
                 return (entry.original, destination)
             })
-            self.scanAfterOperation(result)
+            self.scanAfterOperation(result.entries)
         }
     }
     func prepareForget() {
@@ -246,21 +246,22 @@ final class Model: ObservableObject {
                 let id = batch.id
                 batch = try await Task.detached { try Vault(layout).finish(id, entries: staged, trash: true) }.value
             }
-            self.scanAfterOperation(batch)
+            self.scanAfterOperation(batch.entries)
         }
     }
     func finish(_ batch: Batch, ids: Set<UUID>, trash: Bool, finder: Bool) {
         run(trash ? "正在移至废纸篓" : "正在恢复原始路径") { [layout] in
             let result = try await Task.detached { try Vault(layout).finish(batch.id, entries: ids, trash: trash, finder: finder) }.value
-            self.transferCatalogSettings(result.entries.compactMap { entry in
-                guard ids.contains(entry.id), entry.state == .restored, let source = entry.organizedPath else { return nil }
+            let selectedEntries = result.entries.filter { ids.contains($0.id) }
+            self.transferCatalogSettings(selectedEntries.compactMap { entry in
+                guard entry.state == .restored, let source = entry.organizedPath else { return nil }
                 return (source, entry.original)
             })
-            self.scanAfterOperation(result)
+            self.scanAfterOperation(selectedEntries)
         }
     }
-    private func scanAfterOperation(_ batch: Batch) {
-        let issues = batch.entries.filter { !$0.note.isEmpty }
+    private func scanAfterOperation(_ entries: [Entry]) {
+        let issues = entries.filter { !$0.note.isEmpty }
         if !issues.isEmpty { message = "有 \(issues.count) 项需要核查。\n" + issues.prefix(3).map { $0.original + "\n" + $0.note }.joined(separator: "\n\n") }
         page = .vault
         busy = nil; refresh()

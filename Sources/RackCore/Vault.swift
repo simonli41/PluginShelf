@@ -256,6 +256,8 @@ public struct Vault: Sendable {
                         batch.entries[i].state = .restored
                     }
                     batch.entries[i].note = ""
+                } catch let error as POSIXError where !trash && error.code == .EEXIST {
+                    batch.entries[i].note = "原位置已有同名项目。移开该项目后，可再次恢复。"
                 } catch { batch.entries[i].note = error.localizedDescription }
                 try save(batch)
             }
