@@ -8,6 +8,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: scripts/build-app.sh
+      - name: Build and verify the universal PKG installer
+        run: |
+          scripts/build-installer-pkg.py
+          expanded="$RUNNER_TEMP/pluginshelf-installer"
+          pkgutil --expand-full dist/PluginShelf-*-universal.pkg "$expanded"
+          component="$expanded/PluginShelfComponent.pkg"
+          test "$(xmllint --xpath 'string(/pkg-info/@install-location)' "$component/PackageInfo")" = "/Applications"
+          app="$component/Payload/PluginShelf.app"
+          codesign --verify --strict --all-architectures "$app"
+          diff -qr dist/PluginShelf.app "$app"
       - uses: actions/upload-artifact@v6
         with:
           name: PluginShelf-universal

@@ -485,3 +485,15 @@
 最近三次成功运行中，两个验证任务的独立 Release 编译合计分别耗时 217、139 和 167 秒，中位数 167 秒。 [最近一次](https://github.com/simonli41/PluginShelf/actions/runs/46902144428) · [第二次](https://github.com/simonli41/PluginShelf/actions/runs/46895382348) · [第三次](https://github.com/simonli41/PluginShelf/actions/runs/46885708225)
 
 本机 macOS 15.5 的 74 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 所含 App 文件的校验值一致，双架构 App 签名和只读自检通过。本机重新打包的通用 ZIP 减少 30 字节，PKG 减少 5 字节。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+### 23:42 定时迭代
+
+接续上一轮的 PKG 打包检查。核对开发分支、发布记录和仓库反馈，本轮基于 0.5.0 构建 18 的 `4c9e7d0`。 [上游提交](https://github.com/simonli41/PluginShelf/commit/4c9e7d0f14405df347dbf735d3ad805d95fc089e)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 将通用 PKG 纳入 GitHub 打包验证 | v0.4.7 的发布文件是 PKG。兼容性流程的打包任务验证的是 ZIP。 | 在通用 App 构建后复用现有 PKG 生成脚本。展开 PKG，核对安装位置为 `/Applications`、App 双架构签名通过、文件内容与已打包的 App 一致。实际运行工作流命令，并用安装位置不同的临时 PKG 验证该检查能够报错。 |
+
+本机重跑新增的生成与核对步骤耗时 0.514 秒。 [v0.4.7 发布文件](https://github.com/simonli41/PluginShelf/releases/tag/v0.4.7)
+
+本机 macOS 15.5 的 74 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 所含 App 文件的校验值一致，Apple Silicon 和 Rosetta 的只读自检通过。本机重新打包的通用 ZIP 增加 14 字节，PKG 减少 5 字节。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
