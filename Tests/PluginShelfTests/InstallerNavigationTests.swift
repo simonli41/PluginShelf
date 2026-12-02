@@ -122,7 +122,7 @@ func installerNavigationAndActionsInSameWindow() async throws {
         let host = try #require(clickWindow.contentView)
         let labels = try textCandidates(in: host)
         func normalized(_ label: String) -> String {
-            label.filter { !$0.isWhitespace && !".…⋯".contains($0) }
+            label.filter { !$0.isWhitespace && !".…⋯•".contains($0) }
         }
         let wanted = normalized(suffix)
         let label = try #require(labels.first { normalized($0.string) == wanted } ??
@@ -468,4 +468,24 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try await waitForRecoveryView()
     #expect(plugins.historyWarnings.isEmpty)
     #expect(try !recoveryText().contains("无法读取"))
+
+    plugins.page = .library
+    plugins.selected = [recoverablePlugin.path, secondPlugin.path]
+    let parkedPlugin = fixture.appendingPathComponent("Moved Second.vst3")
+    try fm.moveItem(at: secondPlugin, to: parkedPlugin)
+    try await Task.sleep(for: .milliseconds(250))
+    try press(suffix: "预览停用")
+    try await waitForRecoveryView()
+    let deactivation = try #require(plugins.plan)
+    #expect(deactivation.items.map(\.path) == [recoverablePlugin.path])
+    #expect(deactivation.preview.retained == [secondPlugin.path + " · 找不到插件，请刷新插件库"])
+    let previewWindow = try #require(window.attachedSheet)
+    let previewHost = try #require(previewWindow.contentView)
+    let previewLabels = try textCandidates(in: previewHost).map(\.string).joined().filter { !$0.isWhitespace }
+    #expect(previewLabels.contains("停用预览") && previewLabels.contains("将跳过"), "\(previewLabels)")
+    try press(suffix: "取消", in: previewWindow)
+    try await Task.sleep(for: .milliseconds(250))
+    #expect(window.attachedSheet == nil && plugins.plan == nil)
+    #expect(try Data(contentsOf: payload) == fixtureBytes)
+    #expect(try Data(contentsOf: parkedPlugin.appendingPathComponent("fixture")) == fixtureBytes)
 }

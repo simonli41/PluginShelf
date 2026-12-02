@@ -251,6 +251,28 @@ private func settle(_ model: Model) async throws {
     #expect(model.canExportSnapshot && model.canRecordSnapshot)
     #expect(model.inventory.plugins.count == 8 && model.differences.isEmpty)
 
+    model.clearSearch()
+    let missing = try #require(model.inventory.plugins.first { $0.name == "Glass Chorus" })
+    let present = try #require(model.inventory.plugins.first { $0.name == "Copper Delay" && $0.format == .vst3 })
+    let missingURL = URL(fileURLWithPath: missing.path)
+    let parked = dir.appendingPathComponent("Moved Chorus.vst3")
+    try FileManager.default.moveItem(at: missingURL, to: parked)
+    model.selected = [missing.path, present.path]
+    model.previewLibrary()
+    try await settle(model)
+    let partial = try #require(model.plan)
+    #expect(partial.items.map(\.path) == [present.path])
+    #expect(partial.preview.retained == [missing.path + " · 找不到插件，请刷新插件库"])
+    model.plan = nil
+
+    model.selected = [missing.path]
+    model.previewLibrary()
+    try await settle(model)
+    let unavailable = try #require(model.plan)
+    #expect(unavailable.items.isEmpty && unavailable.preview.retained == partial.preview.retained)
+    model.plan = nil
+    try FileManager.default.moveItem(at: parked, to: missingURL)
+
     model.query = "Copper"; model.format = .vst3
     let plugin = try #require(model.visible.first)
     model.selected = [plugin.path]

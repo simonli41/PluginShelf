@@ -179,10 +179,25 @@ final class Model: ObservableObject {
         }
     }
     func previewLibrary() {
-        do {
-            let items = try chosen.filter { !locked($0.path) }.map { try Candidate($0.path) }
-            makePlan(items, receipt: false)
-        } catch { message = "预览失败，请刷新插件库。\n" + error.localizedDescription }
+        let paths = chosen.filter { !locked($0.path) }.map(\.path)
+        guard !paths.isEmpty else { return }
+        makePlan(receipt: false) {
+            var items: [Candidate] = []
+            var skipped: [String] = []
+            for path in paths {
+                try Task.checkCancellation()
+                do {
+                    items.append(try Candidate(path))
+                } catch let error as POSIXError where error.code == .ENOENT {
+                    skipped.append(path + " · 找不到插件，请刷新插件库")
+                } catch {
+                    skipped.append(path + " · " + error.localizedDescription)
+                }
+            }
+            var result = try preview(items)
+            result.retained.insert(contentsOf: skipped, at: 0)
+            return result
+        }
     }
     func previewOrganization(_ rule: OrganizationRule) {
         let catalog = visibleCatalog.filter { selected.contains($0.id) }
@@ -220,12 +235,12 @@ final class Model: ObservableObject {
     }
     func previewPackage() {
         let items = details.candidates.filter { packageSelection.contains($0.path) && !locked($0.path) }
-        makePlan(items, receipt: true)
-    }
-    private func makePlan(_ items: [Candidate], receipt: Bool) {
         guard !items.isEmpty else { return }
+        makePlan(receipt: true) { try preview(items) }
+    }
+    private func makePlan(receipt: Bool, build: @escaping @Sendable () throws -> RackCore.Preview) {
         run("正在核对预览与大小") {
-            let worker = Task.detached { try preview(items) }
+            let worker = Task.detached { try build() }
             let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
             self.plan = Plan(preview: result, receipt: receipt)
         }

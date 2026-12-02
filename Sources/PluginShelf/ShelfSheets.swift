@@ -25,7 +25,7 @@ struct DeactivationSheet: View {
                     }
                 }
                 if !plan.preview.retained.isEmpty {
-                    Section("将保留") {
+                    Section("将跳过") {
                         ForEach(plan.preview.retained, id: \.self) {
                             Text($0).shelfType(.supporting).foregroundStyle(colors.muted).textSelection(.enabled)
                         }
