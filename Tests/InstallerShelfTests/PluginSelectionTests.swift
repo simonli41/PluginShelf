@@ -120,6 +120,8 @@ import Testing
     #expect(possible.canSelect)
     model.setPluginSelected(true, for: possible.item)
     #expect(model.selectedPlugins(in: report).count == 2)
+    try #require(await model.readSnapshot(preservingAudio: true))
+    #expect(model.selectedPlugins(in: report).count == 2)
     // Replace a checked file before pressing Archive. Its replacement must stay in the source.
     try f.file("Serum 2.pkg", contents: "opaque replacement")
     model.archivePlugins(in: report)

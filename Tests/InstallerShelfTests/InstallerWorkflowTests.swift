@@ -116,4 +116,12 @@ private func waitForWork(_ model: ShelfModel) async throws {
     model.fileSort.order = .forward
     #expect(model.visibleItems.first?.id == item.id && model.selectedItemID == item.id)
     #expect(!model.checkedItems.contains { $0.id == item.id })
+
+    try #require(await model.readSnapshot(preservingAudio: true))
+    #expect(model.visibleItems.first?.id == item.id && !model.checkedItems.contains { $0.id == item.id })
+    try FileManager.default.moveItem(at: large, to: f.base.appendingPathComponent("Previous.pkg"))
+    try f.file(large.lastPathComponent, contents: "replacement")
+    try #require(await model.readSnapshot(preservingAudio: true))
+    let replacement = try #require(model.visibleItems.first { $0.id == item.id })
+    #expect(replacement.identity != item.identity && model.isChecked(replacement))
 }

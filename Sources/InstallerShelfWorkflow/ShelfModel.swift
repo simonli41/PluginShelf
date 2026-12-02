@@ -556,12 +556,15 @@ public final class ShelfModel: ObservableObject {
         }
         audioResults = audioResults.filter { reusable.contains($0.key) }
         deeplyInspected.formIntersection(reusable)
-        let current = Dictionary(uniqueKeysWithValues: updated.downloads.map { ($0.id, $0) })
-        pluginSelection = pluginSelection.filter { key, selected in
-            current[key].map { !$0.isRetained && Self.sameRevision(selected, $0) } == true
+        if !pluginSelection.isEmpty || !checks.isEmpty {
+            let current = Dictionary(uniqueKeysWithValues: updated.downloads.lazy.map { ($0.id, $0) })
+            let remainingSelection = pluginSelection.filter { key, selected in
+                current[key].map { !$0.isRetained && Self.sameRevision(selected, $0) } == true
+            }
+            let remainingChecks = checks.filter { current[$0.key]?.identity == $0.value.identity }
+            if remainingSelection.count != pluginSelection.count { pluginSelection = remainingSelection }
+            if remainingChecks.count != checks.count { checks = remainingChecks }
         }
-        let identities = Dictionary(uniqueKeysWithValues: updated.downloads.map { ($0.id, $0.identity) })
-        checks = checks.filter { identities[$0.key] == $0.value.identity }
         snapshot = updated
         loadError = nil
     }
