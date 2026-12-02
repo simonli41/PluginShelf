@@ -197,17 +197,11 @@ final class Model: ObservableObject {
         organizePlan = nil
         run("正在整理插件目录") { [layout] in
             let result = try await Task.detached { try Vault(layout).organize(plan) }.value
-            for entry in result.entries where entry.state == .organized {
-                if let destination = entry.organizedPath { self.transferCatalogSettings(from: entry.original, to: destination) }
-            }
+            self.transferCatalogSettings(result.entries.compactMap { entry in
+                guard entry.state == .organized, let destination = entry.organizedPath else { return nil }
+                return (entry.original, destination)
+            })
             self.scanAfterOperation(result)
-        }
-    }
-    private func transferCatalogSettings(from old: String, to new: String) {
-        if let value = overrides.removeValue(forKey: old) { applyOverride(value, path: new) }
-        if favorites.remove(old) != nil {
-            favorites.insert(new)
-            defaults.set(favorites.sorted(), forKey: "catalogFavorites")
         }
     }
     func prepareForget() {
@@ -258,9 +252,10 @@ final class Model: ObservableObject {
     func finish(_ batch: Batch, ids: Set<UUID>, trash: Bool, finder: Bool) {
         run(trash ? "正在移至废纸篓" : "正在恢复原始路径") { [layout] in
             let result = try await Task.detached { try Vault(layout).finish(batch.id, entries: ids, trash: trash, finder: finder) }.value
-            for entry in result.entries where ids.contains(entry.id) && entry.state == .restored {
-                if let destination = entry.organizedPath { self.transferCatalogSettings(from: destination, to: entry.original) }
-            }
+            self.transferCatalogSettings(result.entries.compactMap { entry in
+                guard ids.contains(entry.id), entry.state == .restored, let source = entry.organizedPath else { return nil }
+                return (source, entry.original)
+            })
             self.scanAfterOperation(result)
         }
     }

@@ -128,12 +128,12 @@ extension Model {
 
     func toggleFavorites(_ ids: Set<String>) {
         if ids.isSubset(of: favorites) { favorites.subtract(ids) } else { favorites.formUnion(ids) }
-        defaults.set(favorites.sorted(), forKey: "catalogFavorites")
+        saveCatalogFavorites()
     }
 
     func applyOverride(_ override: CatalogOverride, path: String) {
         if override.isEmpty { overrides.removeValue(forKey: path) } else { overrides[path] = override }
-        defaults.set(try? JSONEncoder().encode(overrides), forKey: "catalogOverrides")
+        saveCatalogOverrides()
     }
 
     func assignFamily(_ name: String, to paths: Set<String>) {
@@ -142,7 +142,37 @@ extension Model {
             let value = CatalogOverride(vendor: previous?.vendor, kind: previous?.kind, family: name)
             if value.isEmpty { overrides.removeValue(forKey: path) } else { overrides[path] = value }
         }
+        saveCatalogOverrides()
+    }
+
+    func transferCatalogSettings(_ paths: [(source: String, destination: String)]) {
+        guard !paths.isEmpty else { return }
+        var updatedOverrides = overrides
+        var updatedFavorites = favorites
+        for (source, destination) in paths {
+            if let value = updatedOverrides.removeValue(forKey: source) {
+                updatedOverrides[destination] = value.isEmpty ? nil : value
+            }
+            if updatedFavorites.remove(source) != nil {
+                updatedFavorites.insert(destination)
+            }
+        }
+        if updatedOverrides != overrides {
+            overrides = updatedOverrides
+            saveCatalogOverrides()
+        }
+        if updatedFavorites != favorites {
+            favorites = updatedFavorites
+            saveCatalogFavorites()
+        }
+    }
+
+    private func saveCatalogOverrides() {
         defaults.set(try? JSONEncoder().encode(overrides), forKey: "catalogOverrides")
+    }
+
+    private func saveCatalogFavorites() {
+        defaults.set(favorites.sorted(), forKey: "catalogFavorites")
     }
 
     func saveSearch(_ name: String) {

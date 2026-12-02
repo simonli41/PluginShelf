@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import InstallerShelfWorkflow
 import Foundation
 import SwiftUI
@@ -28,6 +29,102 @@ private func settle(_ model: Model) async throws {
     while model.busy != nil && Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
     #expect(model.busy == nil)
     #expect(model.message == nil)
+}
+
+@MainActor @Test func batchOrganizationPersistsCatalogSettingsOncePerChange() async throws {
+    let fm = FileManager.default
+    let physical = try #require(realpath(fm.temporaryDirectory.path, nil))
+    defer { free(physical) }
+    let root = URL(fileURLWithPath: String(cString: physical)).appendingPathComponent(UUID().uuidString)
+    let layout = Layout(user: root.appendingPathComponent("User Library"), system: root.appendingPathComponent("Library"),
+                        applications: root.appendingPathComponent("Applications"), store: root.appendingPathComponent("State"))
+    let suite = "test.PluginShelf.organization." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer {
+        try? fm.removeItem(at: root)
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    var initialOverrides: [String: CatalogOverride] = [:]
+    let pluginRoot = layout.root(.vst3, user: true)
+    let info = try PropertyListSerialization.data(fromPropertyList: ["CFBundleExecutable": "Fixture"], format: .xml, options: 0)
+    for index in 1...12 {
+        let bundle = pluginRoot.appendingPathComponent("Fixture\(index).vst3")
+        let contents = bundle.appendingPathComponent("Contents")
+        let executable = contents.appendingPathComponent("MacOS/Fixture")
+        try fm.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: executable)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        try info.write(to: contents.appendingPathComponent("Info.plist"))
+        initialOverrides[bundle.path] = CatalogOverride(vendor: "Desk Audio", kind: .effect, family: "Fixture \(index)")
+    }
+    let selected = Set(initialOverrides.keys)
+    let unselected = pluginRoot.appendingPathComponent("Unselected.vst3").path
+    initialOverrides[unselected] = CatalogOverride(vendor: "Other Audio")
+    defaults.set(try JSONEncoder().encode(initialOverrides), forKey: "catalogOverrides")
+    defaults.set(Array(initialOverrides.keys), forKey: "catalogFavorites")
+
+    let model = Model(layout: layout, defaults: defaults)
+    model.inventory = scan(layout)
+    model.selected = selected
+    model.previewOrganization(.vendor)
+    try await settle(model)
+    let plan = try #require(model.organizePlan)
+    try #require(Set(plan.moves.map(\.original)) == selected, "\(plan.skipped)")
+
+    var overrideUpdates = 0
+    var favoriteUpdates = 0
+    let overrideSubscription = model.$overrides.dropFirst().sink { _ in overrideUpdates += 1 }
+    let favoriteSubscription = model.$favorites.dropFirst().sink { _ in favoriteUpdates += 1 }
+    defer {
+        overrideSubscription.cancel()
+        favoriteSubscription.cancel()
+    }
+
+    model.organize(plan)
+    try await settle(model)
+    let batch = try #require(model.history.first)
+    try #require(batch.entries.count == 12 && batch.entries.allSatisfy { $0.state == .organized })
+    #expect(overrideUpdates == 1)
+    #expect(favoriteUpdates == 1)
+    var expectedOverrides = initialOverrides
+    for move in plan.moves {
+        expectedOverrides[move.destination] = expectedOverrides.removeValue(forKey: move.original)
+        #expect(fm.fileExists(atPath: move.destination) && !fm.fileExists(atPath: move.original))
+    }
+    #expect(model.overrides == expectedOverrides)
+    #expect(model.favorites == Set(expectedOverrides.keys))
+    let organized = Model(layout: layout, defaults: try #require(UserDefaults(suiteName: suite)))
+    #expect(organized.overrides == expectedOverrides)
+    #expect(organized.favorites == Set(expectedOverrides.keys))
+
+    overrideUpdates = 0
+    favoriteUpdates = 0
+    let toRestore = batch.entries.prefix(6)
+    let ids = Set(toRestore.map(\.id))
+    model.finish(batch, ids: ids, trash: false, finder: false)
+    try await settle(model)
+    #expect(overrideUpdates == 1)
+    #expect(favoriteUpdates == 1)
+    for entry in toRestore {
+        let source = try #require(entry.organizedPath)
+        expectedOverrides[entry.original] = expectedOverrides.removeValue(forKey: source)
+        #expect(fm.fileExists(atPath: entry.original) && !fm.fileExists(atPath: source))
+    }
+    for entry in batch.entries.dropFirst(6) {
+        let location = try #require(entry.organizedPath)
+        #expect(fm.fileExists(atPath: location) && !fm.fileExists(atPath: entry.original))
+    }
+    #expect(model.overrides == expectedOverrides)
+    #expect(model.favorites == Set(expectedOverrides.keys))
+    let partiallyRestored = Model(layout: layout, defaults: try #require(UserDefaults(suiteName: suite)))
+    #expect(partiallyRestored.overrides == expectedOverrides)
+    #expect(partiallyRestored.favorites == Set(expectedOverrides.keys))
+
+    model.finish(batch, ids: ids, trash: false, finder: false)
+    try await settle(model)
+    #expect(overrideUpdates == 1)
+    #expect(favoriteUpdates == 1)
 }
 
 @MainActor @Test func replacingUnreadableBaselineRequiresConfirmation() async throws {
