@@ -383,8 +383,12 @@ public final class ShelfModel: ObservableObject {
     }
 
     public func restore(batchID: UUID, entryID: UUID? = nil) {
+        let requested = entryID.map { Set([$0]) } ?? snapshot.flatMap { snapshot in
+            snapshot.history.first(where: { $0.id == batchID }).map { snapshot.restorableEntryIDs(in: $0) }
+        }
+        guard requested?.isEmpty != true else { return }
         perform("正在恢复") {
-            let report = try await $0.restore(batchID: batchID, entries: entryID.map { [$0] })
+            let report = try await $0.restore(batchID: batchID, entries: requested)
             return ShelfNotice(title: report.count > 0 ? "已恢复 \(report.count) 项" : "本次未恢复项目",
                                issues: report.issues)
         }

@@ -28,6 +28,7 @@ import Testing
     let previousBatch = try #require(try await store.archive([previous]).batchID)
     try await store.setRetained(true, item: retained)
     try write("Copper Tools.pkg", "current copy")
+    try write("Orbit Bonus.pkg", "bonus")
     try write("Orbit Keys.dmg", "keys")
     try write("Orbit Studio/Setup.pkg", "setup")
     try write("Orbit Studio/Guide.txt", "guide")
@@ -85,7 +86,7 @@ import Testing
 
     installers.start()
     try await settleInstallers(installers)
-    #expect(installers.count(in: .ready) == 6 && installers.count(in: .review) == 2 && installers.count(in: .kept) == 1)
+    #expect(installers.count(in: .ready) == 7 && installers.count(in: .review) == 2 && installers.count(in: .kept) == 1)
     #expect(installers.snapshot?.pendingDownloads == 1)
     let effects = try #require(installers.visibleItems.first { $0.name == "Desk Effects.zip" })
     installers.selectedItemID = effects.id
@@ -135,10 +136,17 @@ import Testing
 
     installers.page = .inbox
     installers.query = "Orbit"
-    #expect(installers.checkedItems.count == 2)
+    #expect(installers.checkedItems.count == 3)
     installers.archiveChecked()
     try await settleInstallers(installers)
     let orbitBatch = try #require(installers.notice?.batchID)
+    let bonusArchive = locations.archive.appendingPathComponent("Orbit Bonus.pkg")
+    let parkedBonus = root.appendingPathComponent("Parked Bonus.pkg")
+    try fm.moveItem(at: bonusArchive, to: parkedBonus)
+    try #require(await installers.readSnapshot())
+    let partialSnapshot = try #require(installers.snapshot)
+    let partialBatch = try #require(partialSnapshot.history.first { $0.id == orbitBatch })
+    #expect(partialSnapshot.restorableEntryIDs(in: partialBatch).count == 2)
     try write("Orbit Keys.dmg", "different file")
     installers.page = .history
     installers.selectedBatchID = orbitBatch
@@ -154,6 +162,19 @@ import Testing
     installers.restore(batchID: orbitBatch)
     try await settleInstallers(installers)
     #expect(installers.notice?.issues.isEmpty == true)
+    #expect(try Data(contentsOf: parkedBonus) == Data("bonus".utf8))
+    #expect(installers.snapshot?.history.first { $0.id == orbitBatch }?.entries.filter(\.isRestored).count == 2)
+    let previousNotice = try #require(installers.notice)
+    installers.restore(batchID: orbitBatch)
+    #expect(installers.busy == nil && installers.notice?.id == previousNotice.id)
+    try await settleInstallers(installers)
+
+    try fm.moveItem(at: parkedBonus, to: bonusArchive)
+    try #require(await installers.readSnapshot())
+    installers.restore(batchID: orbitBatch)
+    try await settleInstallers(installers)
+    #expect(installers.notice?.issues.isEmpty == true)
+    #expect(try Data(contentsOf: downloads.appendingPathComponent("Orbit Bonus.pkg")) == Data("bonus".utf8))
     #expect(try await store.snapshot().history.first { $0.id == orbitBatch }?.entries.allSatisfy(\.isRestored) == true)
     if let previews {
         try write("FabFilter Pro-Q 4.pkg", "opaque package")
