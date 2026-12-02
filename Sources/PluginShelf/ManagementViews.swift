@@ -77,7 +77,13 @@ struct ReceiptView: View {
                 }
                 .listStyle(.inset).scrollContentBackground(.hidden)
             }
-        }.modifier(ShelfCard())
+        }
+        .modifier(ShelfCard())
+        .onChange(of: query) { _, _ in
+            if let selected = m.selectedPackage, !receipts.contains(where: { $0.id == selected }) {
+                m.selectedPackage = nil
+            }
+        }
     }
 
     @ViewBuilder private var receiptDetail: some View {

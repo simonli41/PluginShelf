@@ -257,6 +257,9 @@ func installerNavigationAndActionsInSameWindow() async throws {
         Receipt(id: "test.fixture.ignored", version: "1", date: nil, base: "/", plugins: ["/fixture/Echo Room.component"]),
     ]
     plugins.ignored.insert("test.fixture.ignored")
+    let selectedReceipt = try #require(plugins.receipts.first)
+    plugins.selectedPackage = selectedReceipt.id
+    plugins.packageSelection = Set(selectedReceipt.plugins)
     sidebar.selectRowIndexes(IndexSet(integer: libraryRow + 1), byExtendingSelection: false)
     try await Task.sleep(for: .milliseconds(350))
     try #require(plugins.page == .receipts)
@@ -274,6 +277,13 @@ func installerNavigationAndActionsInSameWindow() async throws {
         try await Task.sleep(for: .milliseconds(250))
         return visibleReceiptCount()
     }
-    #expect(try await searchReceipts("SECONDARY") == 1)
     #expect(try await searchReceipts("  eChO RoOm  ") == 1)
+    #expect(plugins.selectedPackage == selectedReceipt.id && plugins.packageSelection == Set(selectedReceipt.plugins))
+    #expect(try await searchReceipts("unmatched fixture") == 0)
+    #expect(plugins.selectedPackage == nil && plugins.packageSelection.isEmpty)
+    let receiptText = try textCandidates(in: host).map(\.string).joined().filter { !$0.isWhitespace }
+    #expect(receiptText.contains("选择一张安装收据"))
+    #expect(try await searchReceipts("SECONDARY") == 1)
+    #expect(try await searchReceipts("eChO RoOm") == 1)
+    #expect(plugins.selectedPackage == nil && plugins.packageSelection.isEmpty)
 }
