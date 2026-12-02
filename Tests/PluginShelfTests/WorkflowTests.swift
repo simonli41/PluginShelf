@@ -30,6 +30,43 @@ private func settle(_ model: Model) async throws {
     #expect(model.message == nil)
 }
 
+@MainActor @Test func replacingUnreadableBaselineRequiresConfirmation() async throws {
+    let physical = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
+    defer { free(physical) }
+    let root = URL(fileURLWithPath: String(cString: physical)).appendingPathComponent(UUID().uuidString)
+    let layout = Layout(user: root.appendingPathComponent("User Library"), system: root.appendingPathComponent("Library"),
+                        applications: root.appendingPathComponent("Applications"), store: root.appendingPathComponent("State"))
+    let suite = "test.PluginShelf.baseline." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer {
+        try? FileManager.default.removeItem(at: root)
+        defaults.removePersistentDomain(forName: suite)
+    }
+    try FileManager.default.createDirectory(at: layout.store, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: layout.root(.vst3, user: true).appendingPathComponent("Echo.vst3"),
+                                            withIntermediateDirectories: true)
+    let baselineURL = layout.store.appendingPathComponent("baseline.json")
+    let broken = Data("{".utf8)
+    try broken.write(to: baselineURL)
+
+    let model = Model(layout: layout, defaults: defaults)
+    model.start()
+    #expect(model.message != nil)
+    model.message = nil
+    try await settle(model)
+    #expect(model.canExportSnapshot && model.canRecordSnapshot)
+    #expect(model.baseline == nil && model.baselineReadError != nil && model.differences.isEmpty)
+
+    model.record()
+    #expect(try Data(contentsOf: baselineURL) == broken)
+    #expect(model.baselineReadError != nil)
+
+    model.record(replacingUnreadable: true)
+    let recorded = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: baselineURL))
+    #expect(recorded.plugins.map(\.name) == ["Echo"])
+    #expect(model.baseline != nil && model.baselineReadError == nil && model.differences.isEmpty)
+}
+
 @MainActor @Test func libraryPreviewStageRestoreThroughModel() async throws {
     let physical = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
     defer { free(physical) }

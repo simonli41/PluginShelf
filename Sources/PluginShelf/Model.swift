@@ -53,6 +53,7 @@ final class Model: ObservableObject {
     @Published var receiptProgress = ""
     @Published var receiptWarnings: [String] = []
     @Published var baseline: Snapshot?
+    @Published private(set) var baselineReadError: String?
     @Published var filters: Set<String> = []
     @Published var ignored = Set<String>()
     @Published var inventoryReady = false
@@ -89,6 +90,7 @@ final class Model: ObservableObject {
     var chosen: [Plugin] { visible.filter { selected.contains($0.path) } }
     var canExportSnapshot: Bool { inventoryReady && busy == nil }
     var canRecordSnapshot: Bool { canExportSnapshot && inventory.warnings.isEmpty }
+    private var baselineURL: URL { layout.store.appendingPathComponent("baseline.json") }
     var differences: [Snapshot.Change] {
         guard canRecordSnapshot, let baseline else { return [] }
         return Snapshot(inventory.plugins).changeEntries(from: baseline)
@@ -105,10 +107,16 @@ final class Model: ObservableObject {
         filters.contains { $0 == "/" || path == $0 || path.hasPrefix($0 + "/") || $0.hasPrefix(path + "/") }
     }
     func start() {
-        let url = layout.store.appendingPathComponent("baseline.json")
-        if FileManager.default.fileExists(atPath: url.path) {
-            do { baseline = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url)) }
-            catch { message = "基准清单读取失败：" + error.localizedDescription }
+        baseline = nil
+        baselineReadError = nil
+        do {
+            baseline = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: baselineURL))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            // A new workspace has no saved baseline.
+        } catch {
+            let reason = error.localizedDescription
+            baselineReadError = reason
+            message = "基准清单读取失败。\n" + reason
         }
         refresh()
     }
@@ -262,13 +270,14 @@ final class Model: ObservableObject {
         page = .vault
         busy = nil; refresh()
     }
-    func record() {
-        guard canRecordSnapshot else { return }
+    func record(replacingUnreadable: Bool = false) {
+        guard canRecordSnapshot, baselineReadError == nil || replacingUnreadable else { return }
         let snap = Snapshot(inventory.plugins)
         do {
             try FileManager.default.createDirectory(at: layout.store, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try JSONEncoder().encode(snap).write(to: layout.store.appendingPathComponent("baseline.json"), options: .atomic)
+            try JSONEncoder().encode(snap).write(to: baselineURL, options: .atomic)
             baseline = snap
+            baselineReadError = nil
         } catch { message = error.localizedDescription }
     }
     func export() {

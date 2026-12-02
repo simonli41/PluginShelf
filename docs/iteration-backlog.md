@@ -207,3 +207,13 @@
 本机使用优化构建和 2,000 个合成条目，取九组各 16 次查询耗时均值的中位数。已知厂商别名与 VST3 组合查询由 5.847 毫秒降至 4.320 毫秒，自定义厂商查询由 5.617 毫秒降至 2.789 毫秒，排除厂商由 5.737 毫秒降至 3.436 毫秒。
 
 本机 macOS 15.5 的 68 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 含相同的 App 文件，双架构签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮增加 394 字节（0.009%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+### 08:44 定时迭代
+
+核对开发分支、发布记录和仓库反馈。本轮基于 0.5.0 构建 18 的 `4c9e7d0`。 [上游提交](https://github.com/simonli41/PluginShelf/commit/4c9e7d0f14405df347dbf735d3ad805d95fc089e)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 替换无法读取的清单基准前先确认 | 用格式不完整的临时 JSON 复现。关闭读取提示后，旧版的「记录当前清单」会直接覆盖原文件。 | 清单对比显示读取错误，可导出当前清单。点击「替换基准…」后需明确确认才会写入。回归覆盖意外写入、错误状态和成功替换，原生窗口实测取消后字节一致、确认后清单可读取。 |
+
+本机 macOS 15.5 的 69 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 含相同的 App 文件，双架构签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮增加 4,767 字节（0.115%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)

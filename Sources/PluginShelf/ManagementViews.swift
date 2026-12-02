@@ -249,11 +249,14 @@ struct SnapshotView: View {
 
     var body: some View {
         let changes = m.differences
+        let unreadable = m.baselineReadError != nil
+        let hasBaseline = m.baseline != nil || unreadable
+        let replaceTitle = unreadable ? "替换基准" : "更新基准"
         VStack(alignment: .leading, spacing: ShelfMetrics.gap) {
             HStack(spacing: 8) {
-                Button(m.baseline == nil ? "记录当前清单" : "更新基准…", systemImage: "camera") {
-                    if m.baseline == nil { m.record() }
-                    else { replace = true }
+                Button(hasBaseline ? replaceTitle + "…" : "记录当前清单", systemImage: "camera") {
+                    if hasBaseline { replace = true }
+                    else { m.record() }
                 }
                 .buttonStyle(ShelfButtonStyle(.filled))
                 .disabled(!m.canRecordSnapshot)
@@ -275,6 +278,10 @@ struct SnapshotView: View {
                 ShelfEmptyState(title: "插件清单扫描不完整", symbol: "exclamationmark.triangle",
                                 description: "请查看扫描提示并刷新插件库，再对比或记录基准。当前扫描结果仍可导出。")
                     .modifier(ShelfCard())
+            } else if let reason = m.baselineReadError {
+                ShelfEmptyState(title: "基准清单无法读取", symbol: "exclamationmark.triangle",
+                                description: reason + "\n可导出当前清单，或确认后以当前扫描替换基准。")
+                    .modifier(ShelfCard())
             } else if m.baseline == nil {
                 ShelfEmptyState(title: "先记录安装前的清单", symbol: "square.stack.3d.up",
                                 description: "安装完成后按 ⌘R 刷新，即可查看变化。")
@@ -288,9 +295,11 @@ struct SnapshotView: View {
                 }.shelfList()
             }
         }
-        .confirmationDialog("用当前扫描覆盖旧基准？", isPresented: $replace) {
-            Button("更新基准") { m.record() }
+        .confirmationDialog(unreadable ? "用当前扫描替换无法读取的基准？" : "用当前扫描覆盖旧基准？",
+                            isPresented: $replace, titleVisibility: .visible) {
+            Button(replaceTitle, role: unreadable ? .destructive : nil) { m.record(replacingUnreadable: unreadable) }
                 .disabled(!m.canRecordSnapshot)
+            Button("取消", role: .cancel) {}
         }
     }
 
