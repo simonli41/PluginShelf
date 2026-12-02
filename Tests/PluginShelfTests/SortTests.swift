@@ -32,6 +32,28 @@ import Testing
     old.removeValue(forKey: "descending")
     model.loadSearch(try JSONDecoder().decode(SavedSearch.self, from: JSONSerialization.data(withJSONObject: old)))
     #expect(model.catalogOrder == .version && model.catalogSort.order == .reverse)
+
+    model.receiptDates["0"] = Date(timeIntervalSinceNow: -300)
+    model.catalogFilter.period = .week
+    #expect(model.visibleCatalog.map(\.id) == ["0"])
+    model.catalogFilter.period = .unknown
+    #expect(model.visibleCatalog.map(\.id) == ["2"])
+}
+
+@Test func catalogPeriodMatchesInclusiveDateBoundaries() throws {
+    let now = Date(timeIntervalSince1970: 1_774_224_000)
+    let cases: [(CatalogPeriod, Int)] = [(.week, 7), (.month, 30), (.quarter, 90)]
+    for (period, days) in cases {
+        let start = try #require(Calendar.current.date(byAdding: .day, value: -days, to: now))
+        let matches = period.dateMatcher(relativeTo: now)
+        #expect(matches(start) && matches(now))
+        #expect(!matches(start.addingTimeInterval(-1)) && !matches(now.addingTimeInterval(1)))
+        #expect(!matches(nil))
+    }
+    let all = CatalogPeriod.all.dateMatcher(relativeTo: now)
+    let unknown = CatalogPeriod.unknown.dateMatcher(relativeTo: now)
+    #expect(all(nil) && all(now.addingTimeInterval(1)))
+    #expect(unknown(nil) && !unknown(now))
 }
 
 @MainActor @Test func savedSearchRestoresTheExactProductFamilyAfterRelaunch() throws {

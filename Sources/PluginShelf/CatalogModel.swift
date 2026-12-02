@@ -3,14 +3,18 @@ import RackCore
 
 enum CatalogPeriod: String, CaseIterable, Codable {
     case all = "任意日期", week = "最近 7 天", month = "最近 30 天", quarter = "最近 90 天", unknown = "无日期"
-    func includes(_ date: Date?, now: Date = Date()) -> Bool {
+
+    func dateMatcher(relativeTo now: Date) -> (Date?) -> Bool {
         switch self {
-        case .all: return true
-        case .unknown: return date == nil
+        case .all: return { _ in true }
+        case .unknown: return { $0 == nil }
         case .week, .month, .quarter:
             let days = self == .week ? 7 : self == .month ? 30 : 90
-            guard let date, let start = Calendar.current.date(byAdding: .day, value: -days, to: now) else { return false }
-            return date >= start && date <= now
+            guard let start = Calendar.current.date(byAdding: .day, value: -days, to: now) else { return { _ in false } }
+            return { date in
+                guard let date else { return false }
+                return date >= start && date <= now
+            }
         }
     }
 }
@@ -94,7 +98,7 @@ extension Model {
         let familyGroups = families ?? (catalogFilter.familiesOnly ? Dictionary(grouping: all, by: \.familyKey) : [:])
         let search = CatalogQuery(query)
         let vendor = catalogFilter.vendor.map(VendorCatalog.canonicalName)
-        let now = Date()
+        let matchesDate = catalogFilter.period.dateMatcher(relativeTo: Date())
         return all.filter { item in
             (format == nil || format == item.plugin.format) &&
             (scope == "全部位置" || item.plugin.scope == scope) &&
@@ -106,7 +110,7 @@ extension Model {
             (!catalogFilter.favoritesOnly || item.favorite) &&
             (!catalogFilter.familiesOnly || (familyGroups[item.familyKey]?.count ?? 0) > 1) &&
             (focusedFamily == nil || focusedFamily == item.familyKey) &&
-            catalogFilter.period.includes(item.date, now: now) && search.matches(item)
+            matchesDate(item.date) && search.matches(item)
         }.sorted { a, b in
             if catalogSort.keyPath == \CatalogItem.date, (a.date == nil) != (b.date == nil) {
                 return a.date != nil
