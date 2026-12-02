@@ -503,8 +503,9 @@ public final class ShelfModel: ObservableObject {
     }
 
     public func stopPluginRecognition() {
-        guard let recognitionTask else { return }
+        guard let recognitionTask, activeRecognition?.phase != .stopping else { return }
         activeRecognition?.phase = .stopping
+        busy = "正在停止插件识别"
         recognitionTask.cancel()
     }
 

@@ -11,6 +11,11 @@ struct InstallerManagementView: View {
                 ShelfChoices(selection: $model.page, label: "安装包页面",
                              choices: ShelfPage.allCases.map { ($0.rawValue, $0) })
                 Spacer(minLength: 8)
+                if let report = model.activeRecognition {
+                    Button("停止识别") { model.stopPluginRecognition() }
+                        .buttonStyle(ShelfButtonStyle(.outlined, compact: true))
+                        .disabled(report.phase == .stopping)
+                }
                 Button(model.activeRecognition == nil ? "一键识别插件安装包" : "查看识别进度", systemImage: "waveform") {
                     model.startPluginRecognition()
                 }

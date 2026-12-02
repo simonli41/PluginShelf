@@ -262,13 +262,6 @@ struct InstallerFilesView: View {
     private var status: some View {
         if let warning = InstallerStorageWarning(model.snapshot) {
             warning
-        } else if model.format == .audioPlugins, let report = model.activeRecognition {
-            HStack {
-                ProgressView().controlSize(.small)
-                Text("正在识别音频插件安装包").shelfType(.supporting)
-                Button("停止识别") { model.stopPluginRecognition() }.buttonStyle(.link)
-                    .disabled(report.phase == .stopping)
-            }
         } else if page == .inbox && model.scope == .review && model.format != .audioPlugins {
             Label("核对识别依据后，手动勾选需要归档的项目。", systemImage: "info.circle")
                 .shelfType(.supporting).foregroundStyle(colors.muted)

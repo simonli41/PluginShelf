@@ -298,6 +298,44 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try press(suffix: "恢复默认")
     try await Task.sleep(for: .milliseconds(350))
     #expect(installers.isDefaultFolder && installers.snapshot?.downloads.contains { $0.name == file.lastPathComponent } == true)
+
+    let imageContents = root.appendingPathComponent("Image Contents")
+    try fm.createDirectory(at: imageContents, withIntermediateDirectories: true)
+    try Data("temporary image fixture".utf8).write(to: imageContents.appendingPathComponent("Readme.txt"))
+    let images = (0..<12).map { downloads.appendingPathComponent("A Scan Fixture \($0).dmg") }
+    let firstImage = try #require(images.first)
+    let imageCreated = try await Task.detached {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+        process.arguments = ["create", "-quiet", "-format", "UDZO", "-fs", "HFS+", "-volname", "ShelfStop-" + UUID().uuidString.prefix(10),
+                             "-srcfolder", imageContents.path, firstImage.path]
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus == 0
+    }.value
+    try #require(imageCreated)
+    for image in images.dropFirst() { try fm.copyItem(at: firstImage, to: image) }
+    try #require(await installers.readSnapshot())
+    installers.chooseCategory(.audioPlugins)
+    let backgroundScan = try #require(installers.activeRecognition)
+    defer { if installers.activeRecognition === backgroundScan { installers.stopPluginRecognition() } }
+    try await Task.sleep(for: .milliseconds(250))
+    try press(suffix: "整理记录")
+    try await Task.sleep(for: .milliseconds(250))
+    try #require(installers.page == .history && installers.activeRecognition === backgroundScan)
+    let historyLabels = try textCandidates(in: host).map(\.string).joined().filter { !$0.isWhitespace }
+    let hasStop = historyLabels.contains("停止识别")
+    #expect(hasStop, "\(historyLabels)")
+    if hasStop { try press(suffix: "停止识别") }
+    else { installers.stopPluginRecognition() }
+    let stopDeadline = ContinuousClock.now + .seconds(12)
+    while installers.activeRecognition != nil && ContinuousClock.now < stopDeadline {
+        try await Task.sleep(for: .milliseconds(30))
+    }
+    try #require(installers.busy == nil && backgroundScan.phase == .stopped)
+    #expect(installers.page == .history)
+    for image in images { try fm.removeItem(at: image) }
+
     sidebar.selectRowIndexes(IndexSet(integer: libraryRow), byExtendingSelection: false)
     try await Task.sleep(for: .milliseconds(250))
     #expect(plugins.page == .library && host.window === window)
