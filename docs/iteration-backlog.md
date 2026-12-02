@@ -473,3 +473,15 @@
 | 在清单对比中显示各类变化数量 | 用临时插件记录基准后，新增两项、移除一项并修改一项。旧页需要从每行的标记数出各类数量。 | 遍历已生成的差异一次，在列表上方显示新增、移除和变更的数量。原生窗口实际记录基准，核对无变化时的提示，以及刷新后显示的 2 项新增、1 项移除和 1 项变更。 |
 
 本机 macOS 15.5 的 74 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 所含 App 文件的校验值一致，双架构 App 签名通过，Apple Silicon 和 Rosetta 的只读自检与上一轮一致。通用 ZIP 本轮增加 4,097 字节（0.0981%），PKG 增加 4,362 字节（0.1044%）。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
+
+### 22:42 定时迭代
+
+核对开发分支、发布记录和仓库反馈。本轮基于 0.5.0 构建 18 的 `4c9e7d0`。 [上游提交](https://github.com/simonli41/PluginShelf/commit/4c9e7d0f14405df347dbf735d3ad805d95fc089e)
+
+| 需求 | 来源与用户价值 | 实现与验证 |
+| --- | --- | --- |
+| 减少 GitHub 兼容性流程的重复发布构建 | 通用打包和 macOS 27 SDK 打包各自编译 Release 版本。两个验证任务还分别执行一次独立的 Release 编译。 | 删除验证矩阵中额外的 Release 命令。解析 YAML 核对本轮只删除该步骤。通用打包、两个系统的测试和签名包只读自检，以及 SDK 27 的原生打包覆盖实际发布入口。 |
+
+最近三次成功运行中，两个验证任务的独立 Release 编译合计分别耗时 217、139 和 167 秒，中位数 167 秒。 [最近一次](https://github.com/simonli41/PluginShelf/actions/runs/46902144428) · [第二次](https://github.com/simonli41/PluginShelf/actions/runs/46895382348) · [第三次](https://github.com/simonli41/PluginShelf/actions/runs/46885708225)
+
+本机 macOS 15.5 的 74 项测试全部通过，包含原生窗口、实时只读扫描与临时样本废纸篓检查。默认并行配置也通过。通用 ZIP 和 PKG 所含 App 文件的校验值一致，双架构 App 签名和只读自检通过。本机重新打包的通用 ZIP 减少 30 字节，PKG 减少 5 字节。 [独立分支运行记录](https://github.com/simonli41/PluginShelf/actions?query=branch%3Acodex%2Findependent-iteration)
