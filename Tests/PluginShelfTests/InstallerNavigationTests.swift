@@ -88,10 +88,7 @@ func installerNavigationAndActionsInSameWindow() async throws {
     #expect(installers.order == .largest && installers.fileSort.order != firstDirection)
     #expect(installers.visibleItems.map(\.name) == Array(firstNames.reversed()))
     #expect(installers.selectedItemID == file.lastPathComponent && installers.checkedItems.map(\.name) == [file.lastPathComponent])
-    // Locate the visible button on the rendered host, then send the click only to this fixture window.
-    func press(suffix: String, in target: NSWindow? = nil) throws {
-        let clickWindow = target ?? window
-        let host = try #require(clickWindow.contentView)
+    func textCandidates(in host: NSView) throws -> [VNRecognizedText] {
         host.layoutSubtreeIfNeeded()
         let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: bitmap)
@@ -101,7 +98,13 @@ func installerNavigationAndActionsInSameWindow() async throws {
         request.recognitionLanguages = ["zh-Hans", "en-US"]
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: image).perform([request])
-        let labels = (request.results ?? []).compactMap { $0.topCandidates(1).first }
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first }
+    }
+    // Locate the visible button on the rendered host, then send the click only to this fixture window.
+    func press(suffix: String, in target: NSWindow? = nil) throws {
+        let clickWindow = target ?? window
+        let host = try #require(clickWindow.contentView)
+        let labels = try textCandidates(in: host)
         func normalized(_ label: String) -> String {
             label.filter { !$0.isWhitespace && !".…⋯".contains($0) }
         }
@@ -119,6 +122,14 @@ func installerNavigationAndActionsInSameWindow() async throws {
             clickWindow.sendEvent(event)
         }
     }
+    func waitForRecognitionSheet() async throws -> NSWindow {
+        let end = ContinuousClock.now + .seconds(20)
+        while (window.attachedSheet == nil || installers.busy != nil) && ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        try #require(installers.busy == nil)
+        return try #require(window.attachedSheet)
+    }
     // Introduce a named installer and a neutral plug-in bundle after the initial page scan.
     let named = downloads.appendingPathComponent("FabFilter Pro-Q 4.pkg")
     try Data("opaque".utf8).write(to: named)
@@ -126,11 +137,7 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try fm.createDirectory(at: bundle, withIntermediateDirectories: true)
     try Data("fixture".utf8).write(to: bundle.appendingPathComponent("Keys"))
     try press(suffix: "键识别插件安装包")
-    let end = ContinuousClock.now + .seconds(20)
-    while (window.attachedSheet == nil || installers.busy != nil) && ContinuousClock.now < end {
-        try await Task.sleep(for: .milliseconds(30))
-    }
-    let sheet = try #require(window.attachedSheet)
+    let sheet = try await waitForRecognitionSheet()
     let report = try #require(installers.recognitionReport)
     #expect(report.phase == .complete && report.groups[.confirmed]?.first?.item.name == "Keys.clap")
     #expect(report.groups[.possible]?.first?.item.name == named.lastPathComponent)
@@ -182,6 +189,17 @@ func installerNavigationAndActionsInSameWindow() async throws {
     let savedArchive = root.appendingPathComponent("Archive Backup", isDirectory: true)
     try fm.moveItem(at: archive, to: savedArchive)
     try await verifyArchiveWarning("找不到归档文件夹", messageContains: "移回管理目录")
+    try press(suffix: "键识别插件安装包")
+    let incompleteSheet = try await waitForRecognitionSheet()
+    try await Task.sleep(for: .milliseconds(250))
+    let scanned = try #require(installers.recognitionReport)
+    #expect(scanned.archiveWarning?.contains(ShelfLocations.archiveName) == true)
+    let content = try #require(incompleteSheet.contentView)
+    let text = try textCandidates(in: content).map(\.string).joined().filter { !$0.isWhitespace }
+    #expect(text.contains("已检查可读取的项目") && text.contains("找不到归档文件夹"), "识别结果窗口文字 \(text)")
+    try press(suffix: "完成", in: incompleteSheet)
+    try await Task.sleep(for: .milliseconds(250))
+    #expect(window.attachedSheet == nil)
     try Data("fixture conflict".utf8).write(to: archive)
     try await verifyArchiveWarning("归档文件夹不可用", messageContains: "普通文件夹")
     try fm.removeItem(at: archive)

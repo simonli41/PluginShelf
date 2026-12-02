@@ -343,6 +343,35 @@ private func plist(_ values: [String: Any]) throws -> String {
     #expect(recovered.phase == .complete && recovered.completed == 1 && model.loadError == nil)
 }
 
+@MainActor @Test func recognitionReportsAMissingArchiveWithUnrestoredEntries() async throws {
+    let f = try ShelfFixture()
+    try f.zip("Filed.zip", entries: ["Filed.vst3/Contents/MacOS/Filed": "fixture"])
+    let item = try #require(try await f.store.snapshot().downloads.first)
+    try #require(try await f.store.archive([item]).count == 1)
+    try f.zip("Inbox.zip", entries: ["Inbox.clap/Contents/MacOS/Inbox": "fixture"])
+    let journal = f.stateDirectory.appendingPathComponent("State.json")
+    let journalBefore = try Data(contentsOf: journal)
+    let archive = f.locations.archive
+    let moved = f.base.appendingPathComponent("Moved Archive")
+    try FileManager.default.moveItem(at: archive, to: moved)
+
+    let model = ShelfModel(store: f.store)
+    model.startPluginRecognition()
+    let partial = try await finishedRecognition(model)
+    #expect(partial.phase == .complete && partial.completed == 1)
+    #expect(partial.groups[.confirmed]?.map(\.item.name) == ["Inbox.zip"])
+    #expect(partial.archiveWarning?.contains(ShelfLocations.archiveName) == true)
+    #expect(partial.archiveWarning?.contains("移回管理目录") == true)
+    #expect(try Data(contentsOf: journal) == journalBefore)
+
+    try FileManager.default.moveItem(at: moved, to: archive)
+    model.startPluginRecognition()
+    let recovered = try await finishedRecognition(model)
+    #expect(recovered.phase == .complete && recovered.completed == 2 && recovered.archiveWarning == nil)
+    #expect(recovered.groups[.confirmed]?.first { $0.page == .archive }?.item.name == "Filed.zip")
+    #expect(try Data(contentsOf: journal) == journalBefore)
+}
+
 @MainActor @Test func stoppingMidBatchPreservesOnlyCompletedItemsAndRescanFindsTheRest() async throws {
     let f = try ShelfFixture()
     try f.zip("A.zip", entries: ["Keys.clap/Contents/MacOS/Keys": "fixture"])

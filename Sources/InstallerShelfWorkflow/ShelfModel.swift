@@ -465,6 +465,8 @@ public final class ShelfModel: ObservableObject {
                 apply(updated, reusingAudio: reusingAudio)
                 if case let .unavailable(reason) = updated.availability {
                     report.archiveWarning = "无法检查归档文件夹。" + reason
+                } else if updated.isArchiveMissing {
+                    report.archiveWarning = "找不到归档文件夹。将「\(ShelfLocations.archiveName)」移回管理目录后重新识别。"
                 }
                 report.pendingDownloads = updated.pendingDownloads
                 report.total = updated.downloads.count + updated.archived.count

@@ -110,6 +110,11 @@ public struct ShelfSnapshot: Sendable {
     public let availability: ArchiveAvailability
     public let journalWarning: String?
 
+    package var isArchiveMissing: Bool {
+        guard case .absent = availability else { return false }
+        return history.contains { batch in batch.entries.contains { !$0.isRestored } }
+    }
+
     public func canRestore(_ entry: ArchiveEntry) -> Bool {
         !entry.isRestored && archived.contains { $0.origin?.entryID == entry.id }
     }
