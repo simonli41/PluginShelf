@@ -116,6 +116,10 @@ private func waitForWork(_ model: ShelfModel) async throws {
     model.fileSort.order = .forward
     #expect(model.visibleItems.first?.id == item.id && model.selectedItemID == item.id)
     #expect(!model.checkedItems.contains { $0.id == item.id })
+    #expect(model.checkedItems.map(\.id) == model.visibleRows.filter(\.isChecked).map(\.id))
+    model.query = "Kit"
+    #expect(model.checkedItems.map(\.id) == [small.lastPathComponent])
+    model.query = ""
 
     try #require(await model.readSnapshot(preservingAudio: true))
     #expect(model.visibleItems.first?.id == item.id && !model.checkedItems.contains { $0.id == item.id })

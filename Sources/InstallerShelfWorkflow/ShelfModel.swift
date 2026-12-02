@@ -223,16 +223,21 @@ public final class ShelfModel: ObservableObject {
 
     public var visibleItems: [InstallerItem] { visibleRows.map(\.item) }
 
-    public var visibleRows: [InstallerFileRow] {
+    public var visibleRows: [InstallerFileRow] { fileRows(onlyChecked: false) }
+
+    private func fileRows(onlyChecked: Bool) -> [InstallerFileRow] {
         let items = page == .archive ? snapshot?.archived : snapshot?.downloads
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (items ?? []).filter { item in
+        return (items ?? []).compactMap { item -> InstallerFileRow? in
             let included = format == .audioPlugins
                 ? audioResults[itemURL(item, on: page)]?.verdict == .confirmed
                 : (page == .archive || scope.matches(item)) && format.matches(item)
-            return included && (search.isEmpty || item.name.localizedStandardContains(search)
-                                      || item.origin?.originalName.localizedStandardContains(search) == true)
-        }.map { InstallerFileRow(item: $0, isChecked: page == .inbox && isChecked($0)) }
+            guard included && (search.isEmpty || item.name.localizedStandardContains(search)
+                                         || item.origin?.originalName.localizedStandardContains(search) == true) else { return nil }
+            let checked = page == .inbox && isChecked(item)
+            guard !onlyChecked || checked else { return nil }
+            return InstallerFileRow(item: item, isChecked: checked)
+        }
         .sorted { lhs, rhs in
             if fileSort.keyPath == \InstallerFileRow.item.bytes, (lhs.item.bytes == nil) != (rhs.item.bytes == nil) {
                 return lhs.item.bytes != nil
@@ -245,7 +250,7 @@ public final class ShelfModel: ObservableObject {
     }
 
     public var checkedItems: [InstallerItem] {
-        page == .inbox ? visibleRows.filter(\.isChecked).map(\.item) : []
+        page == .inbox ? fileRows(onlyChecked: true).map(\.item) : []
     }
 
     public var canArchive: Bool {
