@@ -460,7 +460,8 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     let hall = "Wide “Room” Hall"
     let demo = "Demo Pack"
     let items = [hall, demo].map { name in
-        let plugin = Plugin(path: "/fixture/\(name).vst3", name: name, format: .vst3, scope: "当前用户", version: "1.0",
+        let folder = name == demo ? "/fixture/label:demo/" : "/fixture/"
+        let plugin = Plugin(path: folder + name + ".vst3", name: name, format: .vst3, scope: "当前用户", version: "1.0",
             bundleID: "test.studio", modified: Date(), link: false)
         return CatalogItem(plugin, override: CatalogOverride(vendor: "Desk Audio", kind: .effect))
     }
@@ -468,6 +469,8 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
         ("vendor:“Desk Audio” type:fx", [hall, demo]),
         ("厂商:「Desk Audio」 -「Demo Pack」", [hall]),
         ("厂商：「Desk Audio」 类型：fx -格式：au -「Demo Pack」", [hall]),
+        ("格式：vst3 「Wide “Room” Hall」 -label:demo", [hall]),
+        ("format:vst3 label:demo 「Demo Pack」", [demo]),
         (#"path："/fixture/Wide “Room” Hall.vst3""#, [hall]),
         ("「格式：VST3」", []),
         ("「Wide “Room” Hall」", [hall]),

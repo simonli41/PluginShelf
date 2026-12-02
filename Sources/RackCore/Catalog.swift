@@ -202,8 +202,7 @@ public struct CatalogQuery {
     public func matches(_ item: CatalogItem) -> Bool {
         guard !terms.isEmpty else { return true }
         let p = item.plugin
-        let all = [p.name, p.bundleID, p.path, p.version, p.format.rawValue, item.vendor, item.family,
-                   item.variant ?? "", item.kind.rawValue] + item.kind.synonyms + (p.metadata?.tags ?? [])
+        var allFields: [String] = []
         return terms.allSatisfy { term in
             var fields: [String]
             switch term.field {
@@ -231,8 +230,13 @@ public struct CatalogQuery {
                 default: matched = date >= interval.start && date < interval.end
                 }
                 return matched != term.negative
-            case "": fields = all
-            default: return all.contains { folded($0).contains(term.field + ":" + term.value) } != term.negative
+            default:
+                if allFields.isEmpty {
+                    allFields = [p.name, p.bundleID, p.path, p.version, p.format.rawValue, item.vendor, item.family,
+                                 item.variant ?? "", item.kind.rawValue] + item.kind.synonyms + (p.metadata?.tags ?? [])
+                }
+                let value = term.field.isEmpty ? term.value : term.field + ":" + term.value
+                return allFields.contains { folded($0).contains(value) } != term.negative
             }
             return fields.contains { folded($0).contains(term.value) } != term.negative
         }
