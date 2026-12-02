@@ -35,6 +35,8 @@ func installerNavigationAndActionsInSameWindow() async throws {
         plugins.inventory.plugins.append(Plugin(path: "/" + name, name: name, format: format, scope: "当前用户",
                                                 version: version, bundleID: name, modified: Date(), link: false))
     }
+    let listedDate = try #require(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 4, day: 2)))
+    plugins.receiptDates["/Button 2"] = listedDate
     plugins.selected = ["/Button 2"]
     plugins.inventoryReady = true
     plugins.receiptReady = true
@@ -88,6 +90,12 @@ func installerNavigationAndActionsInSameWindow() async throws {
     pluginSearchEditor.insertText("格式：CLAP", replacementRange: pluginSearchEditor.selectedRange())
     try await Task.sleep(for: .milliseconds(250))
     #expect(plugins.query == "格式：CLAP" && catalogTable.numberOfRows == 1)
+    #expect(plugins.chosen.map(\.id) == ["/Button 2"])
+    let dateStyle = Date.FormatStyle(date: .numeric, time: .omitted, locale: Locale(identifier: "zh_CN"))
+    let dateQuery = "日期：" + listedDate.formatted(dateStyle)
+    pluginSearchEditor.insertText(dateQuery, replacementRange: NSRange(location: 0, length: (pluginSearchEditor.string as NSString).length))
+    try await Task.sleep(for: .milliseconds(250))
+    #expect(plugins.query == dateQuery && catalogTable.numberOfRows == 1)
     #expect(plugins.chosen.map(\.id) == ["/Button 2"])
     plugins.clearSearch()
     try await Task.sleep(for: .milliseconds(150))

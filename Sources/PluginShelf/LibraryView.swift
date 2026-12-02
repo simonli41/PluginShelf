@@ -170,7 +170,7 @@ struct LibraryView: View {
                 .shelfType(.body).textSelection(.enabled)
                 .padding(11).frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(ShelfCard(toned: true, radius: ShelfMetrics.insetRadius))
-            Text("可用字段：厂商／vendor、类型／type、格式／format、版本／version、产品／family、路径／path、id。日期可用 date:2026-11-30、after: 或 before:。")
+            Text("可用字段：厂商／vendor、类型／type、格式／format、版本／version、产品／family、路径／path、id。日期可用 date:2026-11-30 或 日期:2026/4/2，也支持 after: 和 before:。")
                 .shelfType(.body).foregroundStyle(colors.muted)
         }.frame(width: 458)
     }

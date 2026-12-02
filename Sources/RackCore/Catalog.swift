@@ -245,8 +245,10 @@ public struct CatalogQuery {
 
 
 private func day(_ input: String) -> Date? {
-    let parts = input.split(separator: "-", omittingEmptySubsequences: false)
-    guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+    let separator: Character = input.contains("/") ? "/" : "-"
+    let parts = input.split(separator: separator, omittingEmptySubsequences: false)
+    guard parts.count == 3, parts[0].count == 4,
+          (1...2).contains(parts[1].count), (1...2).contains(parts[2].count),
           let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
     let calendar = Calendar(identifier: .gregorian)
     let components = DateComponents(year: year, month: month, day: day)

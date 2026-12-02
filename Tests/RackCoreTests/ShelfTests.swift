@@ -525,10 +525,18 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     let cases: [(text: String, matches: [Bool])] = [
         ("date:2024-02-29", [false, true, true, false, false]),
         ("日期：2024-02-29", [false, true, true, false, false]),
+        ("日期：2024/2/29", [false, true, true, false, false]),
+        ("date:2024-2-29", [false, true, true, false, false]),
+        ("date:2024/3/1", [false, false, false, true, false]),
         ("晚于:2024-02-29", [false, false, false, true, false]),
+        ("after:2024/2/29", [false, false, false, true, false]),
         ("before:2024-02-29", [true, false, false, false, false]),
+        ("before:2024/2/29", [true, false, false, false, false]),
         ("-日期:2024-02-29", [true, false, false, true, true]),
+        ("-日期:2024/2/29", [true, false, false, true, true]),
         ("date:2023-02-29", [false, false, false, false, false]),
+        ("date:2023/2/29", [false, false, false, false, false]),
+        ("date:2024-2/29", [false, false, false, false, false]),
     ]
     for sample in cases {
         #expect(items.map(CatalogQuery(sample.text).matches) == sample.matches)
