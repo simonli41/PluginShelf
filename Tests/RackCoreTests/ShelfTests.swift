@@ -207,6 +207,17 @@ private final class Fixture {
                             version: "2.0", bundleID: "test.echo.new", modified: modified.modified, link: modified.link)
     let versionChange = try #require(Snapshot([newVersion]).changeEntries(from: Snapshot([modified])).first)
     #expect(versionChange.fields == [.version, .bundleID])
+
+    let added = try f.plugin("Air.vst3")
+    let removed = try f.plugin("Zebra.vst3")
+    let plugins = scan(f.layout).plugins
+    let current = Snapshot([newVersion, try #require(plugins.first { $0.path == added.path })])
+    let previous = Snapshot([try #require(plugins.first { $0.path == removed.path }), modified])
+    #expect(current.changes(from: previous) == [
+        "＋ 新增  " + added.path,
+        "≈ 变更  " + bundle.path + "  (" + modified.version + " → 2.0)",
+        "− 移除  " + removed.path
+    ])
 }
 
 @Test func receiptDiscoveryLimitsProgressUpdatesAndKeepsTheResult() throws {
