@@ -41,9 +41,10 @@ struct InstallerFeedback: View {
                     .shelfType(.label)
                     .foregroundStyle(notice.issues.isEmpty ? colors.onSecondaryContainer : colors.onRoseContainer)
                 if let batchID = notice.batchID {
+                    let hasRestorableItems = model.snapshot?.archived.contains { $0.origin?.batchID == batchID } == true
                     Button("撤销本次", systemImage: "arrow.uturn.backward") { model.restore(batchID: batchID) }
                         .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
-                        .disabled(model.busy != nil || model.snapshot?.journalWarning != nil)
+                        .disabled(model.busy != nil || model.snapshot?.journalWarning != nil || !hasRestorableItems)
                 }
                 if !notice.issues.isEmpty {
                     Button("查看详情") { model.presentedIssues = notice }

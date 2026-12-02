@@ -112,7 +112,8 @@ func installerNavigationAndActionsInSameWindow() async throws {
         let label = try #require(labels.first { normalized($0.string) == wanted } ??
                                  labels.first { normalized($0.string).hasSuffix(wanted) },
                                  "按钮文字 \(suffix)，当前窗口文字 \(labels.map(\.string))")
-        let box = try #require(try label.boundingBox(for: label.string.startIndex..<label.string.endIndex)).boundingBox
+        let range = label.string.range(of: suffix, options: .backwards) ?? label.string.startIndex..<label.string.endIndex
+        let box = try #require(try label.boundingBox(for: range)).boundingBox
         let point = host.convert(CGPoint(x: host.bounds.width * box.midX,
             y: host.bounds.height * (host.isFlipped ? 1 - box.midY : box.midY)), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -158,6 +159,8 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try press(suffix: "归档 1 项")
     try await Task.sleep(for: .milliseconds(400))
     #expect(!fm.fileExists(atPath: file.path))
+    let archiveNotice = try #require(installers.notice)
+    try #require(archiveNotice.batchID != nil)
     try press(suffix: "已归档")
     try await Task.sleep(for: .milliseconds(250))
     _ = try await clickHeader("格式")
@@ -189,6 +192,9 @@ func installerNavigationAndActionsInSameWindow() async throws {
     let savedArchive = root.appendingPathComponent("Archive Backup", isDirectory: true)
     try fm.moveItem(at: archive, to: savedArchive)
     try await verifyArchiveWarning("找不到归档文件夹", messageContains: "移回管理目录")
+    try press(suffix: "销本次")
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(installers.notice?.id == archiveNotice.id && installers.busy == nil)
     try press(suffix: "键识别插件安装包")
     let incompleteSheet = try await waitForRecognitionSheet()
     try await Task.sleep(for: .milliseconds(250))
@@ -204,6 +210,19 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try await verifyArchiveWarning("归档文件夹不可用", messageContains: "普通文件夹")
     try fm.removeItem(at: archive)
     try fm.moveItem(at: savedArchive, to: archive)
+    let archivedFile = archive.appendingPathComponent(file.lastPathComponent)
+    let savedFile = root.appendingPathComponent("Saved Original.pkg")
+    try fm.moveItem(at: archivedFile, to: savedFile)
+    try Data("replacement".utf8).write(to: archivedFile)
+    try #require(await installers.readSnapshot())
+    let replacement = try #require(installers.snapshot?.archived.first { $0.name == file.lastPathComponent })
+    #expect(installers.archiveExists && replacement.origin == nil)
+    try await Task.sleep(for: .milliseconds(250))
+    try press(suffix: "销本次")
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(installers.notice?.id == archiveNotice.id && installers.busy == nil)
+    try fm.removeItem(at: archivedFile)
+    try fm.moveItem(at: savedFile, to: archivedFile)
     try #require(await installers.readSnapshot())
     try await Task.sleep(for: .milliseconds(250))
 
@@ -214,6 +233,22 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try #require(await installers.readSnapshot())
     #expect(installers.snapshot?.history.first?.entries.allSatisfy(\.isRestored) == true)
     #expect(InstallerStorageWarning(installers.snapshot) == nil)
+
+    try await Task.sleep(for: .milliseconds(250))
+    try press(suffix: "待整理")
+    try await Task.sleep(for: .milliseconds(250))
+    try #require(installers.checkedItems.map(\.name) == [file.lastPathComponent])
+    try press(suffix: "归档 1 项")
+    try await Task.sleep(for: .milliseconds(400))
+    try #require(installers.notice?.batchID != nil && !fm.fileExists(atPath: file.path))
+    try press(suffix: "销本次")
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(installers.notice?.title == "已恢复 1 项")
+    #expect(try Data(contentsOf: file) == Data("fixture".utf8))
+    try press(suffix: "整理记录")
+    try await Task.sleep(for: .milliseconds(250))
+    #expect(installers.page == .history)
+
     let custom = root.appendingPathComponent("Studio Library", isDirectory: true)
     try fm.createDirectory(at: custom, withIntermediateDirectories: false)
     try Data("fixture".utf8).write(to: custom.appendingPathComponent("Custom.pkg"))
