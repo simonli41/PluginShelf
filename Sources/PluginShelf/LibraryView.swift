@@ -23,7 +23,7 @@ struct LibraryView: View {
         let selected = rows.filter { m.selected.contains($0.id) }
         GeometryReader { geometry in
             let width = geometry.size.width
-            let inspectorWidth = min(270, max(226, width * 0.35))
+            let inspectorWidth = min(272, max(202, width * 0.30))
             let tableWidth = width - (showInspector ? inspectorWidth + ShelfMetrics.gap : 0)
             VStack(alignment: .leading, spacing: ShelfMetrics.gap) {
                 commandBar(catalog, stacked: width < 700)
@@ -71,12 +71,8 @@ struct LibraryView: View {
                 filterMenus(catalog.vendors)
             }
             HStack(spacing: 8) {
-                ScrollView(.horizontal) {
-                    ShelfChoices(selection: $m.format, label: "插件格式", choices:
-                        [("全部格式", nil as Format?)] + Format.allCases.map { ($0.rawValue, Optional($0)) })
-                    .padding(.vertical, 2)
-                }
-                .scrollIndicators(.hidden)
+                ShelfAdaptiveChoices(selection: $m.format, label: "插件格式", choices:
+                    [("全部格式", nil as Format?)] + Format.allCases.map { ($0.rawValue, Optional($0)) })
                 Button(m.catalogFilter.favoritesOnly ? "仅收藏" : "收藏",
                        systemImage: m.catalogFilter.favoritesOnly ? "star.fill" : "star") {
                     m.catalogFilter.favoritesOnly.toggle()
@@ -238,7 +234,7 @@ struct LibraryView: View {
                 .padding(.vertical, 2)
                 .help(item.plugin.name)
                 .modifier(ShelfRowSelection(selected: selected))
-            }.width(min: 130, ideal: compact ? 148 : 210)
+            }.width(min: 124, ideal: compact ? 145 : 212)
             TableColumn(Text("厂商").shelfType(.label), sortUsing: CatalogOrder.vendor.comparator) { item in
                 Text(item.vendor).shelfType(.body).lineLimit(1)
                     .help([item.vendor, item.vendorSource?.label].compactMap { $0 }.joined(separator: " · "))

@@ -13,17 +13,17 @@ struct ShelfColors {
                      blue: Double(rgb & 255) / 255)
     }
 
-    var surface: Color { tone(0xEEF6F5, 0x111B25) }
-    var panel: Color { tone(0xFFFCF6, 0x1A2933) }
-    var container: Color { tone(0xDDF0F1, 0x213640) }
-    var containerHigh: Color { tone(0xD3E9EC, 0x293F4B) }
+    var surface: Color { tone(0xF1F6F6, 0x10181F) }
+    var panel: Color { tone(0xFCFDFB, 0x19252E) }
+    var container: Color { tone(0xE6EFF0, 0x20313B) }
+    var containerHigh: Color { tone(0xDFEBED, 0x293C48) }
     var ink: Color { tone(0x152D35, 0xF5F1E9) }
     var muted: Color {
         contrast ? tone(0x233F46, 0xE0F1F3) : tone(0x3C565E, 0xC2D6DA)
     }
     var outline: Color { tone(0x59777F, 0xA3BCC2) }
-    var divider: Color { contrast ? outline : tone(0xADC6CA, 0x4F6C77) }
-    var controlOutline: Color { showBorders ? outline : divider }
+    var divider: Color { contrast ? outline : tone(0xCCDCDD, 0x3B515D) }
+    var controlOutline: Color { showBorders ? outline : tone(0xB8CCCF, 0x4A6572) }
     var controlBorderWidth: CGFloat { showBorders ? ShelfMetrics.accessibleBorderWidth : ShelfMetrics.borderWidth }
 
     // The light palette uses cyan for action, and the dark palette uses amber.
@@ -85,16 +85,16 @@ extension EnvironmentValues {
 }
 
 enum ShelfMetrics {
-    static let margin: CGFloat = 24
+    static let margin: CGFloat = 22
     static let gap: CGFloat = 12
-    static let cardRadius: CGFloat = 22
-    static let insetRadius: CGFloat = 14
+    static let cardRadius: CGFloat = 17
+    static let insetRadius: CGFloat = 12
     static let inputHeight: CGFloat = 42
     static let actionHeight: CGFloat = 38
     static let compactHeight: CGFloat = 34
 
-    static let borderWidth: CGFloat = 1.5
-    static let accessibleBorderWidth: CGFloat = 1.85
+    static let borderWidth: CGFloat = 1
+    static let accessibleBorderWidth: CGFloat = 2
     static let focusedBorderWidth: CGFloat = 2
 }
 
@@ -249,6 +249,35 @@ struct ShelfChoices<Value: Hashable>: View {
     }
 }
 
+// Keep every format reachable when the window is too narrow to show all its segments.
+struct ShelfAdaptiveChoices<Value: Hashable>: View {
+    @Binding var selection: Value
+    let label: String
+    let choices: [(String, Value)]
+    var pinned: Value?
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ShelfChoices(selection: $selection, label: label, choices: choices).fixedSize()
+            HStack(spacing: 6) {
+                ShelfMenu(title: choices.first { $0.1 == selection }?.0 ?? label, symbol: "line.3.horizontal.decrease") {
+                    Picker(label, selection: $selection) {
+                        ForEach(choices, id: \.1) { choice in Text(choice.0).tag(choice.1) }
+                    }.pickerStyle(.inline)
+                }
+                .fixedSize()
+                .accessibilityLabel(label)
+                .accessibilityValue(choices.first { $0.1 == selection }?.0 ?? "")
+                if let pinned, let title = choices.first(where: { $0.1 == pinned })?.0, selection != pinned {
+                    Button(title, systemImage: "waveform") { selection = pinned }
+                        .buttonStyle(ShelfButtonStyle(.quiet, compact: true)).fixedSize()
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct ShelfMenu<Choices: View>: View {
     @Environment(\.shelfColors) private var colors
     let title: String
@@ -336,7 +365,9 @@ struct ShelfCard: ViewModifier {
         content
             .background(toned ? colors.container : colors.panel, in: shape)
             .clipShape(shape)
-            .overlay { shape.strokeBorder(colors.divider, lineWidth: ShelfMetrics.borderWidth).allowsHitTesting(false) }
+            .overlay {
+                shape.strokeBorder(colors.divider, lineWidth: colors.controlBorderWidth).allowsHitTesting(false)
+            }
     }
 }
 

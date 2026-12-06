@@ -15,7 +15,7 @@ struct InstallerFilesView: View {
         let items = rows.map(\.item)
         let selected = rows.first { $0.id == model.selectedItemID }?.item
         GeometryReader { geometry in
-            let inspectorWidth = min(270, max(220, geometry.size.width * 0.35))
+            let inspectorWidth = min(272, max(202, geometry.size.width * 0.30))
             let tableWidth = geometry.size.width - (showInspector ? inspectorWidth + ShelfMetrics.gap : 0)
             VStack(alignment: .leading, spacing: ShelfMetrics.gap) {
                 commandBar
@@ -73,13 +73,9 @@ struct InstallerFilesView: View {
             }
 
             HStack(spacing: 8) {
-                ScrollView(.horizontal) {
-                    let category = Binding(get: { model.format.category }, set: model.chooseCategory)
-                    ShelfChoices(selection: category, label: "安装包分类",
-                                 choices: ShelfFormat.categories.map { ($0.rawValue, $0) })
-                    .padding(.vertical, 2)
-                }
-                .scrollIndicators(.hidden)
+                let category = Binding(get: { model.format.category }, set: model.chooseCategory)
+                ShelfAdaptiveChoices(selection: category, label: "安装包分类",
+                                     choices: ShelfFormat.categories.map { ($0.rawValue, $0) }, pinned: .audioPlugins)
                 if page == .inbox && model.scope == .ready && model.format != .audioPlugins {
                     let count = model.count(in: .review)
                     if count > 0 {
