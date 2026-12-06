@@ -204,8 +204,8 @@ public struct Vault: Sendable {
                 if !restoring { batch.entries[i].state = .failed }
                 batch.entries[i].note = results[String(i)] ?? batchError ?? "无法核实移动结果，请检查两个位置后重试"
             }
-            try save(batch)
         }
+        try save(batch)
     }
 
     public func stage(_ items: [Candidate], finder: Bool = false,
@@ -269,8 +269,10 @@ public struct Vault: Sendable {
             } catch {
                 batch.entries[i].state = .failed; batch.entries[i].note = error.localizedDescription
             }
-            try save(batch)
         }
+        // The initial manifest contains every committed intent. load() reconciles by identity
+        // if the process leaves before these outcomes can be written.
+        try save(batch)
         try completeAssisted(pending, batch: &batch, restoring: false, authorizationProgress: authorizationProgress)
     }
     public func organize(_ plan: OrganizationPlan,
@@ -359,8 +361,10 @@ public struct Vault: Sendable {
                 }
                 batch.entries[i].note = ""
             } catch { batch.entries[i].note = error.localizedDescription }
-            try save(batch)
+            // Only Finder knows the destination of a trash operation, so record it immediately.
+            if trash { try save(batch) }
         }
+        if !trash { try save(batch) }
         try completeAssisted(pending, batch: &batch, restoring: true, authorizationProgress: authorizationProgress)
     }
 }

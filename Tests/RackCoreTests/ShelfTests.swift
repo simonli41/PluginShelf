@@ -395,3 +395,20 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     let result = try #require(scan(f.layout).plugins.first)
     #expect(result.path == candidate.path && result.bundleID.isEmpty && result.version == "—")
 }
+
+@Test func recoveryReconcilesMixedFilesAfterAnInterruptedCheckpoint() throws {
+    let f = try Fixture(), v = Vault(f.layout)
+    let first = try f.plugin("First.vst3"), second = try f.plugin("Second.vst3")
+    let batch = try v.stage([Candidate(first.path), Candidate(second.path)])
+    let originalRecord = try JSONEncoder().encode(batch)
+    let manifest = f.layout.store.appendingPathComponent("Batches/\(batch.id.uuidString)/manifest.json")
+    _ = try v.finish(batch.id, entries: [batch.entries[0].id], trash: false)
+    // Model a process exiting after a rename and before persisting its new checkpoint.
+    try originalRecord.write(to: manifest, options: .atomic)
+    let recovered = try #require(v.history().first)
+    #expect(recovered.entries.map(\.state) == [.restored, .stored])
+    let done = try v.finish(batch.id, entries: Set(recovered.entries.map(\.id)), trash: false)
+    #expect(done.entries.map(\.state) == [.restored, .restored])
+    #expect(try Identity.read(first.path) == batch.entries[0].identity)
+    #expect(try Identity.read(second.path) == batch.entries[1].identity)
+}
