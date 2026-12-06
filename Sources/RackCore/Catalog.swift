@@ -116,7 +116,8 @@ public struct CatalogItem: Identifiable, Sendable {
     public var id: String { plugin.id }
     public var date: Date? { receiptDate ?? plugin.metadata?.fileCreated }
     public var dateSource: String { receiptDate != nil ? "安装收据" : date != nil ? "文件创建时间" : "无日期记录" }
-    public var familyKey: String { folded(vendor) + "\u{1f}" + folded(family) }
+    public let familyKey: String
+    public let canonicalVendor: String
 
     public init(_ plugin: Plugin, receiptDate: Date? = nil, override: CatalogOverride? = nil, favorite: Bool = false,
                 relatedKind: PluginKind? = nil) {
@@ -126,6 +127,8 @@ public struct CatalogItem: Identifiable, Sendable {
         let detectedKind = plugin.metadata?.kind ?? .unknown
         kind = override?.kind ?? (detectedKind == .unknown ? relatedKind ?? .unknown : detectedKind)
         family = override?.family ?? plugin.metadata?.family ?? plugin.name
+        familyKey = folded(vendor) + "\u{1f}" + folded(family)
+        canonicalVendor = VendorCatalog.canonicalName(vendor)
         variant = plugin.metadata?.variant
     }
 
@@ -170,7 +173,7 @@ public struct CatalogQuery {
             func contains(_ input: String) -> Bool { folded(input).contains(value) }
             switch target {
             case .vendor: return contains(item.vendor)
-            case .vendorAlias(let name): return VendorCatalog.canonicalName(item.vendor) == name
+            case .vendorAlias(let name): return item.canonicalVendor == name
             case .kind: return contains(item.kind.rawValue) || item.kind.synonyms.contains(where: contains)
             case .format: return contains(plugin.format.rawValue)
             case .version: return contains(plugin.version) || contains(item.variant ?? "")

@@ -16,9 +16,9 @@ struct LibraryView: View {
     @State private var groupPrompt = false
 
     var body: some View {
-        let catalog = m.catalog
-        let rows = m.visibleCatalog(in: catalog)
-        let families = Dictionary(grouping: catalog, by: \.familyKey)
+        let catalog = m.catalogIndex
+        let rows = m.visibleCatalog
+        let families = catalog.families
         let tokens = filterTokens(families: families)
         let selected = rows.filter { m.selected.contains($0.id) }
         GeometryReader { geometry in
@@ -62,13 +62,13 @@ struct LibraryView: View {
         .popover(isPresented: $searchHelp) { searchReference }
     }
 
-    private func commandBar(_ catalog: [CatalogItem], stacked: Bool) -> some View {
+    private func commandBar(_ catalog: CatalogIndex, stacked: Bool) -> some View {
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                              : AnyLayout(HStackLayout(spacing: 8))
         return VStack(alignment: .leading, spacing: 9) {
             layout {
                 searchField.frame(minWidth: 160)
-                filterMenus(catalog)
+                filterMenus(catalog.vendors)
             }
             HStack(spacing: 8) {
                 ScrollView(.horizontal) {
@@ -104,15 +104,16 @@ struct LibraryView: View {
                          shortcut: "⌘ F", focus: $searchFocused)
     }
 
-    private func filterMenus(_ catalog: [CatalogItem]) -> some View {
-        let vendorNames = Set(catalog.map(\.vendor)).union(m.catalogFilter.vendor.map { [$0] } ?? [])
+    private func filterMenus(_ vendors: [String]) -> some View {
+        var vendorNames = vendors
+        if let vendor = m.catalogFilter.vendor, !vendorNames.contains(vendor) { vendorNames.insert(vendor, at: 0) }
         let inspectorAction = showInspector ? "隐藏插件详情" : "显示插件详情"
         return HStack(spacing: 7) {
             ShelfMenu(title: m.catalogFilter.vendor ?? "所有厂商", symbol: "building.2",
                       active: m.catalogFilter.vendor != nil) {
                 Picker("厂商", selection: $m.catalogFilter.vendor) {
                     Text("所有厂商").tag(nil as String?)
-                    ForEach(vendorNames.sorted { $0.localizedStandardCompare($1) == .orderedAscending }, id: \.self) {
+                    ForEach(vendorNames, id: \.self) {
                         Text($0).tag(Optional($0))
                     }
                 }.pickerStyle(.inline)

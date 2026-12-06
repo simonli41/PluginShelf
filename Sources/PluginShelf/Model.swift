@@ -23,7 +23,8 @@ struct Plan: Identifiable {
 final class Model: ObservableObject {
     let layout: RackCore.Layout
     @Published var page = Page.library
-    @Published var inventory = Inventory()
+    var cachedCatalog: CatalogIndex?
+    @Published var inventory = Inventory() { didSet { cachedCatalog = nil } }
     @Published var history: [Batch] = []
     @Published var historyWarnings: [String] = []
     var warnings: [String] { inventory.warnings + historyWarnings + receiptWarnings }
@@ -41,10 +42,10 @@ final class Model: ObservableObject {
     @Published var catalogFilter = CatalogFilter()
     @Published var catalogSort = CatalogOrder.name.comparator
     @Published var focusedFamily: String?
-    @Published var overrides: [String: CatalogOverride] = [:]
-    @Published var favorites = Set<String>()
+    @Published var overrides: [String: CatalogOverride] = [:] { didSet { cachedCatalog = nil } }
+    @Published var favorites = Set<String>() { didSet { cachedCatalog = nil } }
     @Published var savedSearches: [SavedSearch] = []
-    @Published var receiptDates: [String: Date] = [:]
+    @Published var receiptDates: [String: Date] = [:] { didSet { cachedCatalog = nil } }
     @Published var organizePlan: OrganizationPlan?
     @Published var hostPanel = false
     @Published var hostPlan: HostVisibilityPlan?
@@ -138,11 +139,12 @@ final class Model: ObservableObject {
                 let (rows, warnings) = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
                 receipts = rows; receiptWarnings = warnings; receiptReady = true
-                receiptDates = [:]
+                var dates: [String: Date] = [:]
                 for row in rows {
                     guard let date = row.date else { continue }
-                    for path in row.plugins { receiptDates[path] = max(receiptDates[path] ?? date, date) }
+                    for path in row.plugins { dates[path] = max(dates[path] ?? date, date) }
                 }
+                receiptDates = dates
             } catch { if Task.isCancelled { return }; message = error.localizedDescription }
             scanningReceipts = false
         }

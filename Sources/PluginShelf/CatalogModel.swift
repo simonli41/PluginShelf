@@ -66,19 +66,16 @@ extension Model {
         set { catalogSort = newValue.comparator }
     }
 
-    var catalog: [CatalogItem] {
-        let names = Dictionary(grouping: inventory.plugins.filter { $0.metadata?.vendor != nil }) { plugin in
-            (plugin.metadata?.vendor ?? "") + "\u{1f}" + plugin.name.lowercased()
-        }
-        return inventory.plugins.map { plugin in
-            let kin = names[(plugin.metadata?.vendor ?? "") + "\u{1f}" + plugin.name.lowercased(), default: []]
-            let types = Set(kin.compactMap { $0.format != plugin.format ? $0.metadata?.kind : nil }.filter { $0 != .unknown })
-            return CatalogItem(plugin, receiptDate: receiptDates[plugin.id], override: overrides[plugin.id],
-                               favorite: favorites.contains(plugin.id), relatedKind: types.count == 1 ? types.first : nil)
-        }
+    var catalogIndex: CatalogIndex {
+        if let cachedCatalog { return cachedCatalog }
+        let index = CatalogIndex(inventory.plugins, receiptDates: receiptDates, overrides: overrides, favorites: favorites)
+        cachedCatalog = index
+        return index
     }
 
-    var visibleCatalog: [CatalogItem] { visibleCatalog(in: catalog) }
+    var catalog: [CatalogItem] { catalogIndex.items }
+
+    var visibleCatalog: [CatalogItem] { visibleCatalog(in: catalogIndex) }
 
     var hasCatalogFilters: Bool {
         !query.isEmpty || format != nil || scope != "全部位置" || catalogFilter != CatalogFilter() || focusedFamily != nil
@@ -89,20 +86,19 @@ extension Model {
         librarySearchRequest = UUID()
     }
 
-    func visibleCatalog(in all: [CatalogItem]) -> [CatalogItem] {
-        let counts = Dictionary(grouping: all, by: \.familyKey).mapValues(\.count)
+    private func visibleCatalog(in index: CatalogIndex) -> [CatalogItem] {
         let search = CatalogQuery(query)
         let vendor = catalogFilter.vendor.map(VendorCatalog.canonicalName)
         let now = Date()
-        return all.filter { item in
+        return index.items.filter { item in
             (format == nil || format == item.plugin.format) &&
             (scope == "全部位置" || item.plugin.scope == scope) &&
-            (vendor == nil || vendor == VendorCatalog.canonicalName(item.vendor)) &&
+            (vendor == nil || vendor == item.canonicalVendor) &&
             (catalogFilter.kind == nil || catalogFilter.kind == item.kind ||
                 (item.kind == .mixed && [.effect, .instrument].contains(catalogFilter.kind))) &&
             (!catalogFilter.receiptOnly || item.receiptDate != nil) &&
             (!catalogFilter.favoritesOnly || item.favorite) &&
-            (!catalogFilter.familiesOnly || counts[item.familyKey, default: 0] > 1) &&
+            (!catalogFilter.familiesOnly || (index.families[item.familyKey]?.count ?? 0) > 1) &&
             (focusedFamily == nil || focusedFamily == item.familyKey) &&
             catalogFilter.period.includes(item.date, now: now) && search.matches(item)
         }.sorted { a, b in
@@ -131,11 +127,13 @@ extension Model {
     }
 
     func assignFamily(_ name: String, to paths: Set<String>) {
+        var updated = overrides
         for path in paths {
-            let previous = overrides[path]
+            let previous = updated[path]
             let value = CatalogOverride(vendor: previous?.vendor, kind: previous?.kind, family: name)
-            if value.isEmpty { overrides.removeValue(forKey: path) } else { overrides[path] = value }
+            if value.isEmpty { updated.removeValue(forKey: path) } else { updated[path] = value }
         }
+        overrides = updated
         defaults.set(try? JSONEncoder().encode(overrides), forKey: "catalogOverrides")
     }
 
@@ -161,5 +159,28 @@ extension Model {
         if let descending = preset.descending { sort.order = descending ? .reverse : .forward }
         catalogSort = sort
         focusedFamily = nil
+    }
+}
+
+
+struct CatalogIndex {
+    let items: [CatalogItem]
+    let families: [String: [CatalogItem]]
+    let vendors: [String]
+
+    init(_ plugins: [Plugin], receiptDates: [String: Date], overrides: [String: CatalogOverride], favorites: Set<String>) {
+        let related = Dictionary(grouping: plugins.filter { $0.metadata?.vendor != nil }, by: Self.productKey)
+        items = plugins.map { plugin in
+            let kin = related[Self.productKey(plugin), default: []]
+            let types = Set(kin.compactMap { $0.format != plugin.format ? $0.metadata?.kind : nil }.filter { $0 != .unknown })
+            return CatalogItem(plugin, receiptDate: receiptDates[plugin.id], override: overrides[plugin.id],
+                               favorite: favorites.contains(plugin.id), relatedKind: types.count == 1 ? types.first : nil)
+        }
+        families = Dictionary(grouping: items, by: \.familyKey)
+        vendors = Set(items.map(\.vendor)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    private static func productKey(_ plugin: Plugin) -> String {
+        (plugin.metadata?.vendor ?? "") + "\u{1f}" + plugin.name.lowercased()
     }
 }
