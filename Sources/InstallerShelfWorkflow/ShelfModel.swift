@@ -147,12 +147,12 @@ public final class ShelfModel: ObservableObject {
     }
     @Published public private(set) var loadError: String?
     @Published private var checks: [String: Check] = [:] {
-        didSet { if orderedFiles?.order.format != .audioPlugins { invalidateFileList() } }
+        didSet { updateCheckmarks(forAudioPlugins: false) }
     }
 
     @Published public private(set) var audioGeneration = 0
     @Published private var pluginSelection: [String: InstallerItem] = [:] {
-        didSet { if orderedFiles?.order.format == .audioPlugins { invalidateFileList() } }
+        didSet { updateCheckmarks(forAudioPlugins: true) }
     }
     @Published public private(set) var activeRecognition: PluginRecognitionReport?
     private var deeplyInspected: Set<URL> = []
@@ -280,6 +280,18 @@ public final class ShelfModel: ObservableObject {
 
     public var checkedItems: [InstallerItem] {
         page == .inbox ? visibleRows.filter(\.isChecked).map(\.item) : []
+    }
+
+    private func updateCheckmarks(forAudioPlugins audio: Bool) {
+        guard let cached = orderedFiles, cached.order.page == .inbox,
+              (cached.order.format == .audioPlugins) == audio else { return }
+        guard cached.order.format == format, cached.order.sort.keyPath != \InstallerFileRow.checkRank else {
+            invalidateFileList()
+            return
+        }
+        // The file order is still valid for every column except the checkbox column.
+        orderedFiles = (cached.order, cached.rows.map { InstallerFileRow(item: $0.item, isChecked: isChecked($0.item)) })
+        filteredFiles = nil
     }
 
     private func invalidateFileList() {
