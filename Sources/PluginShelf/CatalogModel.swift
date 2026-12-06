@@ -87,29 +87,9 @@ extension Model {
     }
 
     private func visibleCatalog(in index: CatalogIndex) -> [CatalogItem] {
-        let search = CatalogQuery(query)
-        let vendor = catalogFilter.vendor.map(VendorCatalog.canonicalName)
-        let now = Date()
-        return index.items.filter { item in
-            (format == nil || format == item.plugin.format) &&
-            (scope == "全部位置" || item.plugin.scope == scope) &&
-            (vendor == nil || vendor == item.canonicalVendor) &&
-            (catalogFilter.kind == nil || catalogFilter.kind == item.kind ||
-                (item.kind == .mixed && [.effect, .instrument].contains(catalogFilter.kind))) &&
-            (!catalogFilter.receiptOnly || item.receiptDate != nil) &&
-            (!catalogFilter.favoritesOnly || item.favorite) &&
-            (!catalogFilter.familiesOnly || (index.families[item.familyKey]?.count ?? 0) > 1) &&
-            (focusedFamily == nil || focusedFamily == item.familyKey) &&
-            catalogFilter.period.includes(item.date, now: now) && search.matches(item)
-        }.sorted { a, b in
-            if catalogSort.keyPath == \CatalogItem.date, (a.date == nil) != (b.date == nil) {
-                return a.date != nil
-            }
-            let result = catalogSort.compare(a, b)
-            if result != .orderedSame { return result == .orderedAscending }
-            let names = a.plugin.name.localizedStandardCompare(b.plugin.name)
-            return names == .orderedSame ? a.id < b.id : names == .orderedAscending
-        }
+        let request = CatalogRequest(query: query, format: format, scope: scope, filter: catalogFilter,
+                                     family: focusedFamily, sort: catalogSort)
+        return index.visible(for: request)
     }
 
     func clearSearch() {
@@ -163,10 +143,61 @@ extension Model {
 }
 
 
-struct CatalogIndex {
+private struct CatalogRequest: Equatable {
+    let query: String
+    let format: Format?
+    let scope: String
+    let filter: CatalogFilter
+    let family: String?
+    let sort: KeyPathComparator<CatalogItem>
+}
+
+final class CatalogIndex {
     let items: [CatalogItem]
     let families: [String: [CatalogItem]]
     let vendors: [String]
+
+    private var orderedIndices: [KeyPathComparator<CatalogItem>: [Int]] = [:]
+    private var previous: (request: CatalogRequest, rows: [CatalogItem])?
+
+    fileprivate func visible(for request: CatalogRequest) -> [CatalogItem] {
+        let period = request.filter.period
+        let usesRelativeDate = period != .all && period != .unknown
+        if !usesRelativeDate, let previous, previous.request == request { return previous.rows }
+        let search = CatalogQuery(request.query)
+        let vendor = request.filter.vendor.map(VendorCatalog.canonicalName)
+        let now = Date()
+        let filtered = order(for: request.sort).lazy.map { self.items[$0] }.filter { item in
+            (request.format == nil || request.format == item.plugin.format) &&
+            (request.scope == "全部位置" || item.plugin.scope == request.scope) &&
+            (vendor == nil || vendor == item.canonicalVendor) &&
+            (request.filter.kind == nil || request.filter.kind == item.kind ||
+                (item.kind == .mixed && [.effect, .instrument].contains(request.filter.kind))) &&
+            (!request.filter.receiptOnly || item.receiptDate != nil) &&
+            (!request.filter.favoritesOnly || item.favorite) &&
+            (!request.filter.familiesOnly || (self.families[item.familyKey]?.count ?? 0) > 1) &&
+            (request.family == nil || request.family == item.familyKey) &&
+            period.includes(item.date, now: now) && search.matches(item)
+        }
+        let rows = Array(filtered)
+        if !usesRelativeDate { previous = (request, rows) }
+        return rows
+    }
+
+    private func order(for sort: KeyPathComparator<CatalogItem>) -> [Int] {
+        if let cached = orderedIndices[sort] { return cached }
+        let usesDate = sort.keyPath == \CatalogItem.date
+        let indices = items.indices.sorted { left, right in
+            let a = items[left], b = items[right]
+            if usesDate, (a.date == nil) != (b.date == nil) { return a.date != nil }
+            let result = sort.compare(a, b)
+            if result != .orderedSame { return result == .orderedAscending }
+            let names = a.plugin.name.localizedStandardCompare(b.plugin.name)
+            return names == .orderedSame ? a.id < b.id : names == .orderedAscending
+        }
+        orderedIndices[sort] = indices
+        return indices
+    }
 
     init(_ plugins: [Plugin], receiptDates: [String: Date], overrides: [String: CatalogOverride], favorites: Set<String>) {
         let related = Dictionary(grouping: plugins.filter { $0.metadata?.vendor != nil }, by: Self.productKey)
