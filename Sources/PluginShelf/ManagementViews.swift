@@ -2,7 +2,7 @@ import RackCore
 import SwiftUI
 
 struct ReceiptView: View {
-    @EnvironmentObject private var m: Model
+    @Environment(Model.self) private var m
     @Environment(\.shelfColors) private var colors
     @State private var find = ""
     @State private var report = false
@@ -47,6 +47,7 @@ struct ReceiptView: View {
     }
 
     private var receiptIndex: some View {
+        @Bindable var m = m
         let receipts = m.receipts.filter {
             !m.ignored.contains($0.id) && (find.isEmpty || $0.id.localizedCaseInsensitiveContains(find))
         }
@@ -126,7 +127,7 @@ struct ReceiptView: View {
 }
 
 struct HistoryView: View {
-    @EnvironmentObject private var m: Model
+    @Environment(Model.self) private var m
     @Environment(\.shelfColors) private var colors
     let finder: Bool
     @State private var batchID: UUID?
@@ -270,7 +271,7 @@ struct HistoryView: View {
 }
 
 struct SnapshotView: View {
-    @EnvironmentObject private var m: Model
+    @Environment(Model.self) private var m
     @Environment(\.shelfColors) private var colors
     @State private var replace = false
 

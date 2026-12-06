@@ -79,16 +79,16 @@ private func settle(_ model: Model) async throws {
     let plan = try #require(model.plan)
     #expect(plan.items.count == 1)
     if let previews {
-        try await render(DeactivationSheet(plan: plan, finder: false).environmentObject(model), defaults: defaults,
+        try await render(DeactivationSheet(plan: plan, finder: false).environment(model), defaults: defaults,
                          in: previews.appendingPathComponent("deactivate.png"), width: 670, height: 508)
     }
     model.stage(plan, finder: false); try await settle(model)
     let batch = try #require(model.history.first)
     #expect(model.page == .vault && model.differences.count == 1)
     if let previews {
-        try await render(MainView().environmentObject(model), defaults: defaults, in: previews.appendingPathComponent("vault.png"))
+        try await render(MainView().environment(model), defaults: defaults, in: previews.appendingPathComponent("vault.png"))
         model.page = .snapshots
-        try await render(MainView().environmentObject(model), defaults: defaults, in: previews.appendingPathComponent("snapshots.png"))
+        try await render(MainView().environment(model), defaults: defaults, in: previews.appendingPathComponent("snapshots.png"))
         model.page = .vault
     }
     model.finish(batch, ids: Set(batch.entries.map(\.id)), trash: false, finder: false)
@@ -109,12 +109,12 @@ private func renderLibraryPreviews(from model: Model, defaults: UserDefaults, di
     preview.favorites.insert(selected.id)
 
     if let legacyPath {
-        try await render(MainView().environmentObject(preview), defaults: defaults, in: URL(fileURLWithPath: legacyPath))
+        try await render(MainView().environment(preview), defaults: defaults, in: URL(fileURLWithPath: legacyPath))
     }
     if let directory {
-        try await render(MainView().environmentObject(preview), defaults: defaults, in: directory.appendingPathComponent("library.png"))
-        try await render(MainView().environmentObject(preview), defaults: defaults, in: directory.appendingPathComponent("dark.png"), dark: true)
-        try await render(MainView().environmentObject(preview), defaults: defaults, in: directory.appendingPathComponent("compact.png"),
+        try await render(MainView().environment(preview), defaults: defaults, in: directory.appendingPathComponent("library.png"))
+        try await render(MainView().environment(preview), defaults: defaults, in: directory.appendingPathComponent("dark.png"), dark: true)
+        try await render(MainView().environment(preview), defaults: defaults, in: directory.appendingPathComponent("compact.png"),
                          width: 890, height: 560)
 
         let date = Date()
@@ -126,7 +126,7 @@ private func renderLibraryPreviews(from model: Model, defaults: UserDefaults, di
         preview.details.candidates = try delays.map { try Candidate($0.id) }
         preview.packageSelection = Set(delays.map(\.id))
         preview.page = .receipts
-        try await render(MainView().environmentObject(preview), defaults: defaults, in: directory.appendingPathComponent("receipts.png"))
+        try await render(MainView().environment(preview), defaults: defaults, in: directory.appendingPathComponent("receipts.png"))
     }
 }
 

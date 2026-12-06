@@ -1,4 +1,5 @@
 import SwiftUI
+import Observation
 import AppKit
 import UniformTypeIdentifiers
 import RackCore
@@ -20,51 +21,53 @@ struct Plan: Identifiable {
 }
 
 @MainActor
-final class Model: ObservableObject {
+@Observable
+final class Model {
     let layout: RackCore.Layout
-    @Published var page = Page.library
-    var cachedCatalog: CatalogIndex?
-    @Published var inventory = Inventory() { didSet { cachedCatalog = nil } }
-    @Published var history: [Batch] = []
-    @Published var historyWarnings: [String] = []
+    var page = Page.library
+    @ObservationIgnored var cachedCatalog: CatalogIndex?
+    private(set) var catalogRevision = 0
+    var inventory = Inventory() { didSet { invalidateCatalog() } }
+    var history: [Batch] = []
+    var historyWarnings: [String] = []
     var warnings: [String] { inventory.warnings + historyWarnings + receiptWarnings }
-    @Published var receipts: [Receipt] = []
-    @Published var receiptReady = false
-    @Published var forgetConfirm: Receipt?
-    @Published var selectedPackage: String?
-    @Published var details = PackageDetails()
-    @Published var packageSelection = Set<String>()
-    @Published var selected = Set<String>()
-    @Published var query = ""
-    @Published var librarySearchRequest: UUID?
-    @Published var format: Format?
-    @Published var scope = "全部位置"
-    @Published var catalogFilter = CatalogFilter()
-    @Published var catalogSort = CatalogOrder.name.comparator
-    @Published var focusedFamily: String?
-    @Published var overrides: [String: CatalogOverride] = [:] { didSet { cachedCatalog = nil } }
-    @Published var favorites = Set<String>() { didSet { cachedCatalog = nil } }
-    @Published var savedSearches: [SavedSearch] = []
-    @Published var receiptDates: [String: Date] = [:] { didSet { cachedCatalog = nil } }
-    @Published var organizePlan: OrganizationPlan?
-    @Published var hostPanel = false
-    @Published var hostPlan: HostVisibilityPlan?
-    @Published var hostResult: HostVisibilityResult?
-    @Published var hostRoots: [String]
-    @Published var plan: Plan?
-    @Published var message: String?
-    @Published var busy: String?
-    @Published var scanningReceipts = false
-    @Published var receiptProgress = ""
-    @Published var receiptWarnings: [String] = []
-    @Published var baseline: Snapshot?
-    @Published var filters: Set<String> = []
-    @Published var ignored = Set<String>()
-    @Published var inventoryReady = false
-    private var receiptTask: Task<Void, Never>?
-    private var detailsTask: Task<Void, Never>?
-    private var operationID = UUID()
-    private var activeTask: Task<Void, Never>?
+    var receipts: [Receipt] = []
+    var receiptReady = false
+    var forgetConfirm: Receipt?
+    var selectedPackage: String?
+    var details = PackageDetails()
+    var packageSelection = Set<String>()
+    var selected = Set<String>()
+    var query = ""
+    var librarySearchRequest: UUID?
+    var format: Format?
+    var scope = "全部位置"
+    var catalogFilter = CatalogFilter()
+    var catalogSort = CatalogOrder.name.comparator
+    var focusedFamily: String?
+    var overrides: [String: CatalogOverride] = [:] { didSet { invalidateCatalog() } }
+    var favorites = Set<String>() { didSet { invalidateCatalog() } }
+    var savedSearches: [SavedSearch] = []
+    var receiptDates: [String: Date] = [:] { didSet { invalidateCatalog() } }
+    var organizePlan: OrganizationPlan?
+    var hostPanel = false
+    var hostPlan: HostVisibilityPlan?
+    var hostResult: HostVisibilityResult?
+    var hostRoots: [String]
+    var plan: Plan?
+    var message: String?
+    var busy: String?
+    var scanningReceipts = false
+    var receiptProgress = ""
+    var receiptWarnings: [String] = []
+    var baseline: Snapshot?
+    var filters: Set<String> = []
+    var ignored = Set<String>()
+    var inventoryReady = false
+    @ObservationIgnored private var receiptTask: Task<Void, Never>?
+    @ObservationIgnored private var detailsTask: Task<Void, Never>?
+    @ObservationIgnored private var operationID = UUID()
+    @ObservationIgnored private var activeTask: Task<Void, Never>?
     let defaults: UserDefaults
     init(layout: RackCore.Layout = Layout(), defaults: UserDefaults = .standard) {
         self.layout = layout; self.defaults = defaults
@@ -79,6 +82,11 @@ final class Model: ObservableObject {
             savedSearches = (try? JSONDecoder().decode([SavedSearch].self, from: data)) ?? []
         }
     }
+    private func invalidateCatalog() {
+        cachedCatalog = nil
+        catalogRevision &+= 1
+    }
+
     func ignore(_ id: String, value: Bool) {
         if value { ignored.insert(id); if selectedPackage == id { selectedPackage = nil } }
         else { ignored.remove(id) }

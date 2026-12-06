@@ -31,7 +31,7 @@ func installerNavigationAndActionsInSameWindow() async throws {
     plugins.selected = ["/Button 2"]
     plugins.inventoryReady = true
     plugins.receiptReady = true
-    let host = NSHostingView(rootView: MainView().environmentObject(plugins).environmentObject(installers)
+    let host = NSHostingView(rootView: MainView().environment(plugins).environmentObject(installers)
         .defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_CN")))
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1190, height: 740),
                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)

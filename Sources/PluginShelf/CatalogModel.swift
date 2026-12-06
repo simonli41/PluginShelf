@@ -67,6 +67,7 @@ extension Model {
     }
 
     var catalogIndex: CatalogIndex {
+        _ = catalogRevision
         if let cachedCatalog { return cachedCatalog }
         let index = CatalogIndex(inventory.plugins, receiptDates: receiptDates, overrides: overrides, favorites: favorites)
         cachedCatalog = index

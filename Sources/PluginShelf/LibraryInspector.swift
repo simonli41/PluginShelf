@@ -2,7 +2,7 @@ import RackCore
 import SwiftUI
 
 struct LibraryInspector: View {
-    @EnvironmentObject private var m: Model
+    @Environment(Model.self) private var m
     @Environment(\.shelfColors) private var colors
     let selected: [CatalogItem]
     let familyCount: Int

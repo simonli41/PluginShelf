@@ -2,7 +2,7 @@ import RackCore
 import SwiftUI
 
 struct DeactivationSheet: View {
-    @EnvironmentObject private var m: Model
+    @Environment(Model.self) private var m
     @Environment(\.shelfColors) private var colors
     @Environment(\.dismiss) private var dismiss
     let plan: Plan
@@ -66,7 +66,7 @@ struct DeactivationSheet: View {
 }
 
 struct OrganizationSheet: View {
-    @EnvironmentObject private var m: Model
+    @Environment(Model.self) private var m
     @Environment(\.shelfColors) private var colors
     @Environment(\.dismiss) private var dismiss
     let plan: OrganizationPlan
@@ -103,7 +103,7 @@ struct OrganizationSheet: View {
 }
 
 struct ClassificationSheet: View {
-    @EnvironmentObject private var m: Model
+    @Environment(Model.self) private var m
     @Environment(\.shelfColors) private var colors
     @Environment(\.dismiss) private var dismiss
     let item: CatalogItem
@@ -152,7 +152,7 @@ struct ClassificationSheet: View {
 }
 
 struct FamilySheet: View {
-    @EnvironmentObject private var m: Model
+    @Environment(Model.self) private var m
     @Environment(\.shelfColors) private var colors
     @Environment(\.dismiss) private var dismiss
     let item: CatalogItem
@@ -250,7 +250,7 @@ struct TextReport: View {
 }
 
 struct RulesView: View {
-    @EnvironmentObject private var m: Model
+    @Environment(Model.self) private var m
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {

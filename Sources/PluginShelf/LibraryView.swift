@@ -3,7 +3,7 @@ import RackCore
 import SwiftUI
 
 struct LibraryView: View {
-    @EnvironmentObject private var m: Model
+    @Environment(Model.self) private var m
     @Environment(\.shelfColors) private var colors
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("shelfInspector") private var showInspector = true
@@ -48,9 +48,9 @@ struct LibraryView: View {
                 m.librarySearchRequest = nil
             }
         }
-        .sheet(item: $editItem) { item in ClassificationSheet(item: item).environmentObject(m) }
+        .sheet(item: $editItem) { item in ClassificationSheet(item: item).environment(m) }
         .sheet(item: $familyItem) { item in
-            FamilySheet(item: item, rows: families[item.familyKey] ?? []).environmentObject(m)
+            FamilySheet(item: item, rows: families[item.familyKey] ?? []).environment(m)
         }
         .sheet(isPresented: $saveSearch) {
             NameEntrySheet(title: "保存当前检索", field: "名称") { m.saveSearch($0) }
@@ -63,6 +63,7 @@ struct LibraryView: View {
     }
 
     private func commandBar(_ catalog: CatalogIndex, stacked: Bool) -> some View {
+        @Bindable var m = m
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                              : AnyLayout(HStackLayout(spacing: 8))
         return VStack(alignment: .leading, spacing: 9) {
@@ -96,11 +97,13 @@ struct LibraryView: View {
     }
 
     private var searchField: some View {
-        ShelfSearchField(text: $m.query, prompt: "搜索名称、厂商、插件 ID", label: "搜索插件库",
+        @Bindable var m = m
+        return ShelfSearchField(text: $m.query, prompt: "搜索名称、厂商、插件 ID", label: "搜索插件库",
                          shortcut: "⌘ F", focus: $searchFocused)
     }
 
     private func filterMenus(_ vendors: [String]) -> some View {
+        @Bindable var m = m
         var vendorNames = vendors
         if let vendor = m.catalogFilter.vendor, !vendorNames.contains(vendor) { vendorNames.insert(vendor, at: 0) }
         let inspectorAction = showInspector ? "隐藏插件详情" : "显示插件详情"
@@ -216,7 +219,8 @@ struct LibraryView: View {
     }
 
     private func catalogTable(_ rows: [CatalogItem], families: [String: [CatalogItem]], compact: Bool) -> some View {
-        Table(rows, selection: $m.selected, sortOrder: $m.catalogSort.tableSortOrder) {
+        @Bindable var m = m
+        return Table(rows, selection: $m.selected, sortOrder: $m.catalogSort.tableSortOrder) {
             TableColumn(Text("插件").shelfType(.label), sortUsing: CatalogOrder.name.comparator) { item in
                 let kind = colors.kind(item.kind)
                 let selected = m.selected.contains(item.id)
@@ -344,7 +348,7 @@ struct LibraryView: View {
         LibraryInspector(selected: selected, familyCount: selected.first.map { families[$0.familyKey]?.count ?? 1 } ?? 0,
                          edit: { editItem = $0 }, family: { familyItem = $0 },
                          group: configureGroup, copy: copyPaths)
-            .environmentObject(m)
+            .environment(m)
     }
 
     private func configureGroup(_ ids: Set<String>) {

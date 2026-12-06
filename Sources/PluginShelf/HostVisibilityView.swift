@@ -98,7 +98,7 @@ extension Model {
 }
 
 struct HostVisibilityControls: View {
-    @EnvironmentObject private var m: Model
+    @Environment(Model.self) private var m
 
     var body: some View {
         if let batch = m.hostBatch {
@@ -117,7 +117,7 @@ struct HostVisibilityControls: View {
 }
 
 struct HostVisibilitySheet: View {
-    @EnvironmentObject private var m: Model
+    @Environment(Model.self) private var m
     @Environment(\.shelfColors) private var colors
     @Environment(\.dismiss) private var dismiss
 

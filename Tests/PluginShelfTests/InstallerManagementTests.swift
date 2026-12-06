@@ -77,7 +77,7 @@ import Testing
     let previews = ProcessInfo.processInfo.environment["PLUGIN_SHELF_PREVIEW_DIRECTORY"].map { URL(fileURLWithPath: $0) }
     func capture(_ file: String, dark: Bool = false, compact: Bool = false) async throws {
         if let previews {
-            try await render(MainView().environmentObject(plugins), defaults: defaults,
+            try await render(MainView().environment(plugins), defaults: defaults,
                              in: previews.appendingPathComponent(file + ".png"), dark: dark,
                              width: compact ? 890 : 1280, height: compact ? 560 : 740, installers: installers)
         }

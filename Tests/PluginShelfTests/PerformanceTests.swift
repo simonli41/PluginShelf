@@ -245,7 +245,7 @@ func performanceWindow() async throws {
     model.inventoryReady = true
     model.receiptReady = true
     f.defaults.set(true, forKey: "shelfInspector")
-    let host = NSHostingView(rootView: MainView().environmentObject(model).environmentObject(ShelfModel(store: f.store))
+    let host = NSHostingView(rootView: MainView().environment(model).environmentObject(ShelfModel(store: f.store))
         .defaultAppStorage(f.defaults).environment(\.locale, Locale(identifier: "zh_CN")))
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 720),
                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)

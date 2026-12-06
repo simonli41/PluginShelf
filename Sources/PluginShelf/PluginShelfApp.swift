@@ -25,13 +25,13 @@ enum Launcher {
 }
 
 struct PluginShelfApp: App {
-    @StateObject private var model = Model()
+    @State private var model = Model()
     @StateObject private var installers = ShelfModel()
     @AppStorage(ShelfAppearance.storageKey) private var appearance: ShelfAppearance = .system
 
     var body: some Scene {
         Window("PluginShelf", id: "main") {
-            MainView(appearance: $appearance).environmentObject(model).environmentObject(installers)
+            MainView(appearance: $appearance).environment(model).environmentObject(installers)
                 .frame(minWidth: 890, minHeight: 560)
                 .shelfAppearance(appearance)
                 .task { if !model.inventoryReady { model.start() } }
@@ -61,7 +61,7 @@ struct PluginShelfApp: App {
 }
 
 struct MainView: View {
-    @EnvironmentObject private var m: Model
+    @Environment(Model.self) private var m
     @EnvironmentObject private var installers: ShelfModel
     @Environment(\.shelfColors) private var colors
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -75,6 +75,7 @@ struct MainView: View {
     }
 
     var body: some View {
+        @Bindable var m = m
         NavigationSplitView {
             Group {
                 if #available(macOS 26, *) { sidebar }
@@ -138,10 +139,10 @@ struct MainView: View {
         .shelfType(.body)
         .tint(colors.primary)
         .onChange(of: m.page) { _, page in if page == .receipts { m.loadReceipts() } }
-        .sheet(isPresented: $m.hostPanel) { HostVisibilitySheet().environmentObject(m) }
-        .sheet(item: $m.plan) { plan in DeactivationSheet(plan: plan, finder: finder).environmentObject(m) }
-        .sheet(item: $m.organizePlan) { plan in OrganizationSheet(plan: plan).environmentObject(m) }
-        .sheet(isPresented: $rules) { RulesView().environmentObject(m) }
+        .sheet(isPresented: $m.hostPanel) { HostVisibilitySheet().environment(m) }
+        .sheet(item: $m.plan) { plan in DeactivationSheet(plan: plan, finder: finder).environment(m) }
+        .sheet(item: $m.organizePlan) { plan in OrganizationSheet(plan: plan).environment(m) }
+        .sheet(isPresented: $rules) { RulesView().environment(m) }
         .sheet(isPresented: $warnings) { TextReport(title: "扫描提示", lines: m.warnings) }
         .alert("操作提示", isPresented: Binding(get: { m.message != nil }, set: { if !$0 { m.message = nil } })) {
             Button("好") { m.message = nil }
@@ -194,7 +195,8 @@ struct MainView: View {
     }
 
     private var destinations: some View {
-        List(selection: $m.page) {
+        @Bindable var m = m
+        return List(selection: $m.page) {
             Section("资源库") {
                 ForEach([Page.library, .receipts, .installers], id: \.self, content: destination)
             }

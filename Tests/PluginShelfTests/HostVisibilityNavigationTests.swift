@@ -34,7 +34,7 @@ func hostVisibilityFromFilteredLibraryAndRestoreAfterRelaunch() async throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: MainView().environmentObject(model).environmentObject(ShelfModel())
+        window.contentView = NSHostingView(rootView: MainView().environment(model).environmentObject(ShelfModel())
             .defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_CN")))
         window.makeKeyAndOrderFront(nil)
         return window
