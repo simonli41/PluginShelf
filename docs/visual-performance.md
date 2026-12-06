@@ -64,13 +64,12 @@ python3 scripts/benchmark.py run dist/validation/current --ui
 python3 scripts/benchmark.py compare \
   dist/performance/baseline/benchmark.json dist/validation/current/benchmark.json
 
-PLUGIN_SHELF_SOAK_SECONDS=600 \
-swift test -c release --disable-xctest --no-parallel --filter nativeWorkspaceSoak
+python3 scripts/native-soak.py --seconds 600 --output dist/validation/native-soak.log
 ```
 
 用 `--suite catalog`、`--suite installers`、`--suite recognition`、`--suite disk` 或 `--suite ui` 单独定位。每份 JSON 含系统、架构、编译器、源码、所有原始样本及结果校验和。目录读写基准使用预热磁盘缓存。排列含首次切换及重用后的排序，报告中位数与 P95。若更换运行机或负载有明显差异，先在相同环境复测。
 
-原生窗口测试从触发操作计时到主队列、布局及 AppKit 显示。连续操作测试反复执行搜索、排序、滚动、勾选、切页、明暗切换、调整窗口和隔离样本的隐藏恢复，同时记录进程内存占用。需要判断 GPU、系统合成和显示刷新时，可在装有完整 Xcode 的图形会话用 Instruments 的 SwiftUI 和 Hangs/Hitches 轨道记录同一工作流。[Apple 的响应与掉帧测量说明](https://developer.apple.com/documentation/xcode/understanding-user-interface-responsiveness)
+原生窗口测试从触发操作计时到主队列、布局及 AppKit 显示。连续操作测试使用独立的 AppKit 应用事件循环，反复执行搜索、排序、滚动、勾选、切页、明暗切换、调整窗口和隔离样本的隐藏恢复，同时记录进程内存占用。需要判断 GPU、系统合成和显示刷新时，可在装有完整 Xcode 的图形会话用 Instruments 的 SwiftUI 和 Hangs/Hitches 轨道记录同一工作流。[Apple 的响应与掉帧测量说明](https://developer.apple.com/documentation/xcode/understanding-user-interface-responsiveness)
 
 ### 成品验证
 
@@ -105,3 +104,7 @@ python3 scripts/verify-build.py dist/build-21
 第 10 轮分别核对选中、悬停和高对比，颜色变化与选中标记采用局部动画。开启减少动态效果时，选项、详情和页面切换停用自定义动画。第 14 轮的字段拼接保留边界，检索含分隔字符时仍逐项核对。
 
 完整回归发现，第一次进度合并让短任务可能跳过当前文件名通知，影响按该通知触发的取消行为。最终恢复逐项文件名通知，保留定时合并结果，并在通知后马上核查取消请求。
+
+### 连续操作测试的校准
+
+最初通过 SwiftPM 测试运行器反复驱动窗口，进程内存持续增加。缩小到相同的选择、筛选、切页和调整窗口操作后，在 AppKit 应用事件循环里内存占用趋于稳定。正式长时间验证改用独立原生测试程序，链接同一套视图和数据模块，避免将测试运行器的视图生命周期算作应用本身的内存。原始诊断与复测日志保留在本机构建目录。

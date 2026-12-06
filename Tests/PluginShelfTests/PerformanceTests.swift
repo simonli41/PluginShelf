@@ -31,7 +31,7 @@ private enum PerformanceProbe {
     }
 }
 
-final class PerformanceFixture {
+private final class PerformanceFixture {
     let directory: URL
     let layout: RackCore.Layout
     let defaults: UserDefaults
