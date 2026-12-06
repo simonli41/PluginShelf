@@ -34,7 +34,7 @@
 
 ### 功能、原生窗口与视觉
 
-\`\`\`sh
+```sh
 mkdir -p dist/validation/previews
 PLUGIN_SHELF_LIVE_READ=1 \
 PLUGIN_SHELF_TEST_TRASH=1 \
@@ -42,9 +42,9 @@ PLUGIN_SHELF_NATIVE_UI=1 \
 PLUGIN_SHELF_TEST_HOST_VOLUME=1 \
 PLUGIN_SHELF_PREVIEW_DIRECTORY="$PWD/dist/validation/previews" \
 swift test --disable-xctest --no-parallel
-\`\`\`
+```
 
-普通并行回归另运行 \`swift test --disable-xctest\`。原生截图和按钮点击使用图形登录会话，串行执行。测试使用随机临时目录和独立偏好域，真实库预览只读。系统废纸篓、管理员操作和 Core Audio 注册使用明确的样本开关。CI 的管理员和注册测试在一次性 macOS 运行机上执行。
+普通并行回归另运行 `swift test --disable-xctest`。原生截图和按钮点击使用图形登录会话，串行执行。测试使用随机临时目录和独立偏好域，真实库预览只读。系统废纸篓、管理员操作和 Core Audio 注册使用明确的样本开关。CI 的管理员和注册测试在一次性 macOS 运行机上执行。
 
 检查以下场景并把证据留在当次截图目录。
 
@@ -59,28 +59,28 @@ swift test --disable-xctest --no-parallel
 
 ### 耗时对照与连续操作
 
-\`\`\`sh
+```sh
 python3 scripts/benchmark.py run dist/validation/current --ui
 python3 scripts/benchmark.py compare \
   dist/performance/baseline/benchmark.json dist/validation/current/benchmark.json
 
 PLUGIN_SHELF_SOAK_SECONDS=600 \
 swift test -c release --disable-xctest --no-parallel --filter nativeWorkspaceSoak
-\`\`\`
+```
 
-用 \`--suite catalog\`、\`--suite installers\`、\`--suite recognition\`、\`--suite disk\` 或 \`--suite ui\` 单独定位。每份 JSON 含系统、架构、编译器、源码、所有原始样本及结果校验和。目录读写基准使用预热磁盘缓存。排列含首次切换及重用后的排序，报告中位数与 P95。若更换运行机或负载有明显差异，先在相同环境复测。
+用 `--suite catalog`、`--suite installers`、`--suite recognition`、`--suite disk` 或 `--suite ui` 单独定位。每份 JSON 含系统、架构、编译器、源码、所有原始样本及结果校验和。目录读写基准使用预热磁盘缓存。排列含首次切换及重用后的排序，报告中位数与 P95。若更换运行机或负载有明显差异，先在相同环境复测。
 
 原生窗口测试从触发操作计时到主队列、布局及 AppKit 显示。连续操作测试反复执行搜索、排序、滚动、勾选、切页、明暗切换、调整窗口和隔离样本的隐藏恢复，同时记录进程内存占用。需要判断 GPU、系统合成和显示刷新时，可在装有完整 Xcode 的图形会话用 Instruments 的 SwiftUI 和 Hangs/Hitches 轨道记录同一工作流。[Apple 的响应与掉帧测量说明](https://developer.apple.com/documentation/xcode/understanding-user-interface-responsiveness)
 
 ### 成品验证
 
-\`\`\`sh
+```sh
 DIST_DIR=dist/build-21 scripts/build-app.sh
 DIST_DIR=dist/build-21 scripts/build-installer-pkg.py
 python3 scripts/verify-build.py dist/build-21
-\`\`\`
+```
 
-签名、安装包解包和两个架构的只读检查通过后，再发布通用 ZIP 和 PKG。验证 SDK 27 的独立产物时给脚本加上 \`--sdk27 路径\`。只有核对云端与本机的摘要、版本、最低系统及签名后，才替换成品下载路径。
+签名、安装包解包和两个架构的只读检查通过后，再发布通用 ZIP 和 PKG。验证 SDK 27 的独立产物时给脚本加上 `--sdk27 路径`。只有核对云端与本机的摘要、版本、最低系统及签名后，才替换成品下载路径。
 
 ## 十五轮实施记录
 
@@ -92,7 +92,7 @@ python3 scripts/verify-build.py dist/build-21
 | 04 | 一次有界文件读取取代多个路径与文件属性查询，重用厂商归一化和正则。720 个插件的只读扫描 212.976 → 55.600 ms | 包内目录链接和非普通文件继续受检查 |
 | 05 | 缓存安装包行和范围计数。1,500 项选择后取列表 93.818 → 0.112 ms，筛选 6.180 → 1.134 ms | 目录、文件版本、标签和格式变化会更新对应结果 |
 | 06 | 将产品名、厂商合并写法和配套资源关键词编入索引。1,500 项名称识别 64.629 → 33.402 ms | 结果保持名称线索和载荷证据的原有含义 |
-| 07 | 合并短间隔的识别结果，系统读包进程退出后立即唤醒。72 个不可读测试包的报告发布由 148 次降至 11–12 次，识别耗时 11.225 → 0.285 秒 | 完成或取消前提交已检查的结果 |
+| 07 | 合并短间隔的识别结果，系统读包进程退出后立即唤醒。72 个不可读测试包的读包时间由 11 秒级降至约 0.3 秒 | 保留逐项文件名通知，分组结果合并发布，完成或取消前提交已检查的结果 |
 | 08 | 先写移动意图，在可核对的批次边界写结果。180 项暂存 226.172 → 66.657 ms，恢复 237.087 → 79.693 ms | 中断后核对原位与暂存位置，废纸篓路径仍逐项落盘 |
 | 09 | 减轻层层描边，拉开面板与窗口的色阶。窄窗口收起放不下的格式按钮，安装包的音频插件筛选保留快捷入口 | 原生截图和六项图形工作流通过 |
 | 10 | 固定选项按钮尺寸，缩短详情动效，只绘制可见选中行并重用高亮层 | 大列表滚动耗时与上一版相近。窗口筛选重排仍有长尾，继续优化界面更新范围 |
@@ -102,4 +102,6 @@ python3 scripts/verify-build.py dist/build-21
 | 14 | 重用名称、路径、类型等字段的归一化文本。3,600 项查询由 6.618 → 3.045 ms | 索引重建由 19.878 → 33.227 ms，下一轮把批量工作移出主线程 |
 | 15 | 扫描时在后台同时准备目录索引与首次列顺序，偏好改变时用最新版本 | 扫描完成、分类检索、样本隐藏与恢复由正常入口验收 |
 
-第 10 轮分别核对选中、悬停和高对比，颜色变化与选中标记采用局部动画。开启减少动态效果时，组件使用无动画事务。第 14 轮的字段拼接保留边界，检索含分隔字符时仍逐项核对。
+第 10 轮分别核对选中、悬停和高对比，颜色变化与选中标记采用局部动画。开启减少动态效果时，选项、详情和页面切换停用自定义动画。第 14 轮的字段拼接保留边界，检索含分隔字符时仍逐项核对。
+
+完整回归发现，第一次进度合并让短任务可能跳过当前文件名通知，影响按该通知触发的取消行为。最终恢复逐项文件名通知，保留定时合并结果，并在通知后马上核查取消请求。

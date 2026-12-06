@@ -506,7 +506,6 @@ public final class ShelfModel: ObservableObject {
         recognitionTask = Task {
             var pending: [PluginRecognitionReport.Entry] = []
             var nextPublication = ContinuousClock.now
-            var nextName = ContinuousClock.now
             @MainActor func publishProgress() {
                 guard !pending.isEmpty else { return }
                 var results = audioResults
@@ -538,10 +537,8 @@ public final class ShelfModel: ObservableObject {
                     for item in items.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
                         try Task.checkCancellation()
                         let url = itemURL(item, on: page)
-                        if ContinuousClock.now >= nextName {
-                            report.currentName = item.name
-                            nextName = .now + .milliseconds(120)
-                        }
+                        report.currentName = item.name
+                        try Task.checkCancellation()
                         let inspection: AudioPluginInspection
                         if deeplyInspected.contains(url), let cached = audioResults[url] {
                             try Task.checkCancellation()

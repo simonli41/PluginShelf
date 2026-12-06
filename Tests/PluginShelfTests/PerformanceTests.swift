@@ -217,28 +217,31 @@ func performanceRecognition() async throws {
         try Data("Synthetic non-installable fixture".utf8)
             .write(to: f.downloads.appendingPathComponent("\(stem) \(index).pkg"))
     }
-    var samples: [UInt64] = [], publications: [Int] = [], checksum = 0
+    var samples: [UInt64] = [], publications: [Int] = [], groups: [Int] = [], checksum = 0
     for step in 0..<6 {
         let model = ShelfModel(store: f.store)
         let start = DispatchTime.now().uptimeNanoseconds
         model.startPluginRecognition()
         let report = try #require(model.recognitionReport)
-        var updates = 0
+        var updates = 0, groupUpdates = 0
         let observer = report.objectWillChange.sink { updates += 1 }
+        let groupsObserver = report.$groups.dropFirst().sink { _ in groupUpdates += 1 }
         let deadline = ContinuousClock.now + .seconds(20)
         while report.isRunning && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
         observer.cancel()
+        groupsObserver.cancel()
         try #require(report.phase == .complete && report.completed == 72)
         if step > 0 {
             samples.append(DispatchTime.now().uptimeNanoseconds - start)
             publications.append(updates)
+            groups.append(groupUpdates)
             checksum += report.completed + (report.groups[.possible]?.count ?? 0)
         }
     }
     PerformanceProbe.emit("recognition.file-batch.72", samples, checksum: checksum)
-    print("SHELF_PERF_NOTE\trecognition.file-batch.72\treportPublications=\(publications)")
+    print("SHELF_PERF_NOTE\trecognition.file-batch.72\treportPublications=\(publications)\tgroupPublications=\(groups)")
 }
 
 @MainActor @Test(.enabled(if: PerformanceProbe.enabled && PerformanceProbe.includeWindow))
