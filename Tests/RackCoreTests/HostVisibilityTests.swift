@@ -169,35 +169,92 @@ func hostVisibilityCoreAudioRegistrarSeesInstalledHiddenAndRestoredAU() throws {
     let source = f.root.appendingPathComponent("Probe.c")
     let built = f.root.appendingPathComponent(name + ".component")
     try f.fm.createDirectory(at: built.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
-    try Data("void *PluginShelfFactory(const void *description) { return (void *)0; }\n".utf8).write(to: source)
-    _ = try hostTool("/usr/bin/xcrun", ["clang", "-bundle", source.path, "-o", built.appendingPathComponent("Contents/MacOS/Probe").path])
+    let pluginSource = """
+    #include <AudioToolbox/AudioToolbox.h>
+    #include <stdlib.h>
+    typedef struct { AudioComponentPlugInInterface api; AudioComponentInstance instance; } Probe;
+    static OSStatus openProbe(void *self, AudioComponentInstance instance) {
+        ((Probe *)self)->instance = instance;
+        return noErr;
+    }
+    static OSStatus closeProbe(void *self) { free(self); return noErr; }
+    static OSStatus initialize(void *self) { return noErr; }
+    static AudioComponentMethod lookup(SInt16 selector) {
+        if (selector == kAudioUnitInitializeSelect || selector == kAudioUnitUninitializeSelect)
+            return (AudioComponentMethod)initialize;
+        return NULL;
+    }
+    void *PluginShelfFactory(const AudioComponentDescription *description) {
+        Probe *probe = calloc(1, sizeof(Probe));
+        if (probe) {
+            probe->api.Open = openProbe;
+            probe->api.Close = closeProbe;
+            probe->api.Lookup = lookup;
+        }
+        return probe;
+    }
+    """
+    let querySource = """
+    #include <AudioToolbox/AudioToolbox.h>
+    #include <stdio.h>
+    int main(void) {
+        AudioComponentDescription d = {'aufx', 'shP0', 'PsHx', 0, 0};
+        puts(AudioComponentFindNext(NULL, &d) ? "present" : "absent");
+        return 0;
+    }
+    """
+    try Data(pluginSource.utf8).write(to: source)
+    let query = f.root.appendingPathComponent("Query")
+    let queryFile = f.root.appendingPathComponent("Query.c")
+    try Data(querySource.utf8).write(to: queryFile)
+    _ = try hostTool("/usr/bin/xcrun", ["clang", queryFile.path, "-framework", "AudioToolbox", "-o", query.path])
+    _ = try hostTool("/usr/bin/xcrun", ["clang", "-bundle", source.path, "-framework", "AudioToolbox", "-o", built.appendingPathComponent("Contents/MacOS/Probe").path])
     let info: [String: Any] = ["CFBundleIdentifier": "test.pluginshelf." + name, "CFBundleName": name, "CFBundleExecutable": "Probe",
         "CFBundlePackageType": "BNDL", "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
-        "AudioComponents": [["name": "PluginShelf: " + name, "type": "aufx", "subtype": "shP0", "manufacturer": "PsHx",
+        "CFBundleDevelopmentRegion": "en", "CFBundleInfoDictionaryVersion": "6.0", "CFBundleSupportedPlatforms": ["MacOSX"],
+        "AudioComponents": [["name": "PluginShelf: " + name, "description": "PluginShelf discovery fixture",
+                             "type": "aufx", "subtype": "shP0", "manufacturer": "PsHx", "tags": ["Effects"],
                              "version": 65536, "factoryFunction": "PluginShelfFactory", "sandboxSafe": true]]]
     try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: built.appendingPathComponent("Contents/Info.plist"))
     _ = try hostTool("/usr/bin/codesign", ["--force", "--sign", "-", built.path])
     try f.fm.createDirectory(at: systemRoot, withIntermediateDirectories: true)
     try f.fm.moveItem(at: built, to: bundle)
     defer { try? f.fm.removeItem(at: bundle) }
-    func verify(_ expected: Bool) throws {
-        let deadline = Date().addingTimeInterval(30)
+    func verify(_ expected: Bool, phase: String) throws {
+        let start = Date()
+        var requestedRescan = false, native = "", listing = ""
         repeat {
-            let listing = try hostTool("/usr/bin/auval", ["-l"])
-            if listing.contains(name) == expected { return }
+            native = try hostTool(query.path, []).trimmingCharacters(in: .whitespacesAndNewlines)
+            listing = try hostTool("/usr/bin/auval", ["-l"])
+            let listed = listing.contains(name) || listing.components(separatedBy: .newlines).contains { row in
+                Array(row.split(whereSeparator: { $0.isWhitespace }).prefix(3)) == ["aufx", "shP0", "PsHx"]
+            }
+            if listed == expected && native == (expected ? "present" : "absent") {
+                print("Core Audio fixture phase \(phase): auval=\(listed), AudioComponentFindNext=\(native), fresh registrar=\(requestedRescan)")
+                return
+            }
+            if !requestedRescan && Date().timeIntervalSince(start) >= 5 {
+                // A headless hosted runner may keep the previous directory registration. Exercise
+                // a clean rescan only in this disposable CI account. The app never resets the service.
+                requestedRescan = true
+                try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: systemRoot.path)
+                _ = try? hostTool("/usr/bin/killall", ["-TERM", "-u", NSUserName(), "AudioComponentRegistrar"])
+            }
             Thread.sleep(forTimeInterval: 0.5)
-        } while Date() < deadline
-        throw ShelfError("Apple auval -l did not report the expected presence " + String(expected))
+        } while Date().timeIntervalSince(start) < 45
+        let rows = listing.components(separatedBy: .newlines)
+        throw ShelfError("Core Audio phase \(phase), expected=\(expected), native=\(native), pathExists=\(f.fm.fileExists(atPath: bundle.path)), "
+            + "auvalLines=\(rows.count), first=\(rows.prefix(8).joined(separator: " | "))")
     }
-    try verify(true)
+    try verify(true, phase: "installed")
     let vault = Vault(f.layout)
     var plan = HostVisibilityPlan(roots: [systemRoot.path])
     plan.files = [try Candidate(bundle.path)]
     let hidden = try vault.hideFromHosts(plan, expectedSession: nil)
     try #require(hidden.hostRecoveryCount == 1 && !f.fm.fileExists(atPath: binary.path))
-    try verify(false)
+    try verify(false, phase: "hidden")
     #expect(try Vault(f.layout).restoreHostVisibility(hidden.id).hostRecoveryCount == 0)
-    try verify(true)
+    try verify(true, phase: "restored")
     print("Apple auval -l verified the same AUv2 fixture: discoverable, absent after hiding, discoverable after restoration.")
 }
 
