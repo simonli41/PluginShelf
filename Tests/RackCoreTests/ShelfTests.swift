@@ -412,3 +412,17 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     #expect(try Identity.read(first.path) == batch.entries[0].identity)
     #expect(try Identity.read(second.path) == batch.entries[1].identity)
 }
+
+@Test func catalogDateTermsPreserveInclusiveDayAndExclusiveAfterBoundary() throws {
+    let f = try Fixture()
+    _ = try f.plugin()
+    let row = try #require(scan(f.layout).plugins.first)
+    let day = try #require(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2024, month: 2, day: 29)))
+    let range = try #require(Calendar.current.dateInterval(of: .day, for: day))
+    #expect(CatalogItem(row, receiptDate: range.end.addingTimeInterval(-1)).matches("date:2024-02-29"))
+    #expect(!CatalogItem(row, receiptDate: range.end).matches("date:2024-02-29"))
+    #expect(CatalogItem(row, receiptDate: range.end).matches("晚于:2024-02-29"))
+    #expect(CatalogItem(row, receiptDate: range.start.addingTimeInterval(-1)).matches("before:2024-02-29"))
+    #expect(!CatalogItem(row, receiptDate: day).matches("date:2023-02-29"))
+    #expect(CatalogItem(row, receiptDate: day).matches("-date:2023-02-29"))
+}

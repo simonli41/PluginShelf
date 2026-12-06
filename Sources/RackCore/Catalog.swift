@@ -142,7 +142,7 @@ public struct CatalogQuery {
     private struct Term {
         enum Target {
             case all, vendor, vendorAlias(String), kind, format, version, family, path, identifier
-            case date(Date?, ComparisonResult)
+            case date(DateInterval?, ComparisonResult)
         }
 
         let target: Target
@@ -160,16 +160,16 @@ public struct CatalogQuery {
             case "family", "产品": target = .family
             case "path", "路径": target = .path
             case "id": target = .identifier
-            case "after", "晚于": target = .date(day(value), .orderedDescending)
-            case "before", "早于": target = .date(day(value), .orderedAscending)
-            case "date", "日期": target = .date(day(value), .orderedSame)
+            case "after", "晚于": target = .date(dayInterval(value), .orderedDescending)
+            case "before", "早于": target = .date(dayInterval(value), .orderedAscending)
+            case "date", "日期": target = .date(dayInterval(value), .orderedSame)
             default: target = .all
             }
             if case .all = target, !field.isEmpty { self.value = field + ":" + value }
             else { self.value = value }
         }
 
-        func matches(_ item: CatalogItem, calendar: Calendar) -> Bool {
+        func matches(_ item: CatalogItem) -> Bool {
             let plugin = item.plugin
             func contains(_ input: String) -> Bool { folded(input).contains(value) }
             switch target {
@@ -183,7 +183,11 @@ public struct CatalogQuery {
             case .identifier: return contains(plugin.bundleID)
             case let .date(threshold, comparison):
                 guard let threshold, let date = item.date else { return false }
-                return calendar.compare(date, to: threshold, toGranularity: .day) == comparison
+                switch comparison {
+                case .orderedAscending: return date < threshold.start
+                case .orderedDescending: return date >= threshold.end
+                case .orderedSame: return date >= threshold.start && date < threshold.end
+                }
             case .all:
                 if contains(plugin.name) || contains(plugin.bundleID) || contains(plugin.path) || contains(plugin.version)
                     || contains(plugin.format.rawValue) || contains(item.vendor) || contains(item.family)
@@ -195,7 +199,6 @@ public struct CatalogQuery {
         }
     }
     private let terms: [Term]
-    private let calendar = Calendar.current
 
     public init(_ text: String) {
         var tokens: [String] = [], token = "", quoted = false
@@ -218,12 +221,12 @@ public struct CatalogQuery {
     }
 
     public func matches(_ item: CatalogItem) -> Bool {
-        terms.allSatisfy { $0.matches(item, calendar: calendar) != $0.negative }
+        terms.allSatisfy { $0.matches(item) != $0.negative }
     }
 }
 
 
-private func day(_ input: String) -> Date? {
+private func dayInterval(_ input: String) -> DateInterval? {
     let parts = input.split(separator: "-", omittingEmptySubsequences: false)
     guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
           let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
@@ -233,5 +236,5 @@ private func day(_ input: String) -> Date? {
           calendar.component(.year, from: date) == year,
           calendar.component(.month, from: date) == month,
           calendar.component(.day, from: date) == day else { return nil }
-    return date
+    return Calendar.current.dateInterval(of: .day, for: date)
 }

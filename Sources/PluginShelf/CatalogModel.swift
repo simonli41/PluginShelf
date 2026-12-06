@@ -3,14 +3,14 @@ import RackCore
 
 enum CatalogPeriod: String, CaseIterable, Codable {
     case all = "任意日期", week = "最近 7 天", month = "最近 30 天", quarter = "最近 90 天", unknown = "无日期"
-    func includes(_ date: Date?, now: Date = Date()) -> Bool {
+    func predicate(now: Date = Date()) -> (Date?) -> Bool {
         switch self {
-        case .all: return true
-        case .unknown: return date == nil
+        case .all: return { _ in true }
+        case .unknown: return { $0 == nil }
         case .week, .month, .quarter:
             let days = self == .week ? 7 : self == .month ? 30 : 90
-            guard let date, let start = Calendar.current.date(byAdding: .day, value: -days, to: now) else { return false }
-            return date >= start && date <= now
+            guard let start = Calendar.current.date(byAdding: .day, value: -days, to: now) else { return { _ in false } }
+            return { date in date.map { $0 >= start && $0 <= now } ?? false }
         }
     }
 }
@@ -167,7 +167,7 @@ final class CatalogIndex {
         if !usesRelativeDate, let previous, previous.request == request { return previous.rows }
         let search = CatalogQuery(request.query)
         let vendor = request.filter.vendor.map(VendorCatalog.canonicalName)
-        let now = Date()
+        let dateMatches = period.predicate()
         let filtered = order(for: request.sort).lazy.map { self.items[$0] }.filter { item in
             (request.format == nil || request.format == item.plugin.format) &&
             (request.scope == "全部位置" || item.plugin.scope == request.scope) &&
@@ -178,7 +178,7 @@ final class CatalogIndex {
             (!request.filter.favoritesOnly || item.favorite) &&
             (!request.filter.familiesOnly || (self.families[item.familyKey]?.count ?? 0) > 1) &&
             (request.family == nil || request.family == item.familyKey) &&
-            period.includes(item.date, now: now) && search.matches(item)
+            dateMatches(item.date) && search.matches(item)
         }
         let rows = Array(filtered)
         if !usesRelativeDate { previous = (request, rows) }
