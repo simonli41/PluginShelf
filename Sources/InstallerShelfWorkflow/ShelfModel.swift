@@ -143,7 +143,7 @@ public final class ShelfModel: ObservableObject {
     @Published public private(set) var notice: ShelfNotice?
     @Published public private(set) var busy: String?
     @Published public private(set) var snapshot: ShelfSnapshot? {
-        didSet { invalidateFileList(); rebuildScopeCounts() }
+        didSet { invalidateFileList(); indexSnapshot() }
     }
     @Published public private(set) var loadError: String?
     @Published private var checks: [String: Check] = [:] {
@@ -164,6 +164,8 @@ public final class ShelfModel: ObservableObject {
     private var orderedFiles: (order: FileListOrder, rows: [InstallerFileRow])?
     private var filteredFiles: (order: FileListOrder, query: String, rows: [InstallerFileRow])?
     private var scopeCounts: [ShelfScope: Int] = [:]
+    private var downloadRows: [String: Int] = [:]
+    private var archiveRows: [String: Int] = [:]
     private var recognitionTask: Task<Void, Never>?
     private let audioInspector = AudioPluginInspector()
     @Published private var store: ShelfStore
@@ -285,9 +287,13 @@ public final class ShelfModel: ObservableObject {
         filteredFiles = nil
     }
 
-    private func rebuildScopeCounts() {
+    private func indexSnapshot() {
+        let downloads = snapshot?.downloads ?? []
+        let archived = snapshot?.archived ?? []
+        downloadRows = Dictionary(uniqueKeysWithValues: downloads.enumerated().map { ($0.element.id, $0.offset) })
+        archiveRows = Dictionary(uniqueKeysWithValues: archived.enumerated().map { ($0.element.id, $0.offset) })
         var counts: [ShelfScope: Int] = [:]
-        for item in snapshot?.downloads ?? [] {
+        for item in downloads {
             let scope: ShelfScope = item.isRetained ? .kept : item.needsReview ? .review : .ready
             counts[scope, default: 0] += 1
         }
@@ -454,9 +460,10 @@ public final class ShelfModel: ObservableObject {
     public func checkAudio(_ item: InstallerItem, on page: ShelfPage, includingDiskImage: Bool = false) async {
         let url = itemURL(item, on: page)
         guard recognitionTask == nil, !Task.isCancelled, !item.isDiskImage || includingDiskImage else { return }
-        let items = page == .archive ? snapshot?.archived : snapshot?.downloads
-        guard let current = items?.first(where: { $0.id == item.id }), current.identity == item.identity,
-              current.modified == item.modified, current.bytes == item.bytes else { return }
+        guard let snapshot else { return }
+        let index = page == .archive ? archiveRows[item.id] : downloadRows[item.id]
+        let items = page == .archive ? snapshot.archived : snapshot.downloads
+        guard let index, Self.sameRevision(items[index], item) else { return }
         if let running = audioWork[url] {
             _ = await running.value
             return
@@ -485,7 +492,20 @@ public final class ShelfModel: ObservableObject {
         busy = "正在识别插件安装包"
         cancelRowInspections()
         recognitionTask = Task {
+            var pending: [PluginRecognitionReport.Entry] = []
+            var nextPublication = ContinuousClock.now
+            var nextName = ContinuousClock.now
+            @MainActor func publishProgress() {
+                guard !pending.isEmpty else { return }
+                var results = audioResults
+                for entry in pending { results[entry.url] = entry.inspection }
+                audioResults = results
+                report.append(pending)
+                pending.removeAll(keepingCapacity: true)
+                nextPublication = .now + .milliseconds(100)
+            }
             defer {
+                publishProgress()
                 activeRecognition = nil
                 recognitionTask = nil
                 busy = nil
@@ -506,7 +526,10 @@ public final class ShelfModel: ObservableObject {
                     for item in items.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
                         try Task.checkCancellation()
                         let url = itemURL(item, on: page)
-                        report.currentName = item.name
+                        if ContinuousClock.now >= nextName {
+                            report.currentName = item.name
+                            nextName = .now + .milliseconds(120)
+                        }
                         let inspection: AudioPluginInspection
                         if deeplyInspected.contains(url), let cached = audioResults[url] {
                             try Task.checkCancellation()
@@ -515,13 +538,15 @@ public final class ShelfModel: ObservableObject {
                             inspection = await audioInspector.inspect(item, at: url, includingDiskImage: true)
                             try Task.checkCancellation()
                             deeplyInspected.insert(url)
-                            audioResults[url] = inspection
                         }
-                        report.append(.init(url: url, item: item, page: page, inspection: inspection))
+                        pending.append(.init(url: url, item: item, page: page, inspection: inspection))
+                        if pending.count == 24 || ContinuousClock.now >= nextPublication { publishProgress() }
                     }
                 }
+                publishProgress()
                 report.phase = .complete
             } catch is CancellationError {
+                publishProgress()
                 report.phase = .stopped
             } catch {
                 let message = scanMessage(error)

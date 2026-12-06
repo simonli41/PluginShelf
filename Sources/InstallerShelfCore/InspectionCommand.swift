@@ -8,6 +8,8 @@ enum InspectionCommand {
         guard ContinuousClock.now < deadline, cleanup || !Task.isCancelled else { return nil }
         let process = Process()
         let pipe = Pipe()
+        let ended = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in ended.signal() }
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.standardOutput = pipe
@@ -31,7 +33,9 @@ enum InspectionCommand {
         while ContinuousClock.now < deadline, cleanup || !Task.isCancelled {
             if eof {
                 if !process.isRunning { return process.terminationStatus == 0 ? data : nil }
-                usleep(5_000)
+                if ended.wait(timeout: .now() + .milliseconds(5)) == .success {
+                    return process.terminationStatus == 0 ? data : nil
+                }
                 continue
             }
             var watch = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)

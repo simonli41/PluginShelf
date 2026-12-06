@@ -29,7 +29,9 @@ public final class PluginRecognitionReport: ObservableObject, Identifiable {
     public var completed: Int { groups.values.reduce(0) { $0 + $1.count } }
     public var isRunning: Bool { phase == .preparing || phase == .scanning || phase == .stopping }
 
-    func append(_ entry: Entry) {
-        groups[entry.inspection.verdict, default: []].append(entry)
+    func append(_ entries: [Entry]) {
+        var updated = groups
+        for entry in entries { updated[entry.inspection.verdict, default: []].append(entry) }
+        groups = updated
     }
 }
