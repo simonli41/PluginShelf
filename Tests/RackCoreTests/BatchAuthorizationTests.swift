@@ -12,7 +12,7 @@ private func permissions(_ mode: Int, _ folders: [URL]) throws {
 
 // CI's disposable macOS hosts can execute the exact worker with admin privileges.
 // On a user's Mac the same worker only receives write access to the test's own directories.
-private func fixtureWorker(_ items: [AssistedMove], admin: Bool = false) throws -> BatchMoveAuthorization.Results {
+func fixtureWorker(_ items: [AssistedMove], admin: Bool = false) throws -> BatchMoveAuthorization.Results {
     try BatchMoveAuthorization.run(items) { arguments in
         let broker = BatchMoveAuthorization.authorizationScript.replacingOccurrences(
             of: "with administrator privileges with prompt (item 5 of argv)", with: "")
