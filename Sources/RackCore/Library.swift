@@ -159,11 +159,19 @@ public func scan(_ layout: Layout) -> Inventory {
 }
 
 private func metadataFile(_ url: URL) -> Data? {
-    guard (try? plainAncestors(url)) != nil, let node = try? Identity.read(url.path), node.isFile,
-          let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
-          size.intValue <= 4 * 1024 * 1024, let data = try? Data(contentsOf: url) else { return nil }
+    let limit = 4 * 1024 * 1024
+    // The descriptor pins the inspected file and rejects links in the entire path in one open.
+    let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+    guard descriptor >= 0 else { return nil }
+    let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    defer { try? file.close() }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+          info.st_size >= 0, info.st_size <= limit,
+          let data = try? file.read(upToCount: Int(info.st_size) + 1), data.count <= limit else { return nil }
     return data
 }
+
 func plist(_ url: URL) -> [String: Any]? {
     guard let data = metadataFile(url) else { return nil }
     return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]

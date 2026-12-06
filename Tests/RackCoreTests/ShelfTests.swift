@@ -384,3 +384,14 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     #expect(plan.skipped.contains { $0.contains("厂商管理") })
     #expect(plan.skipped.contains { $0.contains("安装器登记") })
 }
+
+@Test func catalogMetadataKeepsBundleBoundariesWhenReadingInfo() throws {
+    let f = try Fixture()
+    let target = try f.plugin("Private.vst3", at: f.root.appendingPathComponent("Outside"))
+    let candidate = try f.plugin("Linked metadata.vst3")
+    let contents = candidate.appendingPathComponent("Contents")
+    try f.fm.moveItem(at: contents, to: f.root.appendingPathComponent("Original"))
+    try f.fm.createSymbolicLink(at: contents, withDestinationURL: target.appendingPathComponent("Contents"))
+    let result = try #require(scan(f.layout).plugins.first)
+    #expect(result.path == candidate.path && result.bundleID.isEmpty && result.version == "—")
+}

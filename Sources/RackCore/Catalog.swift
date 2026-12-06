@@ -75,18 +75,19 @@ private func clean(_ value: String?) -> String? {
     return value
 }
 
+private let acquaPattern = try! NSRegularExpression(pattern: #"(?i)^([A-Z][A-Z -]*?)(?:[ _-]*([0-9]+(?:\.[0-9]+)*))?((?:[ _-]*(?:ZERO[ _-]*LATENCY|ZL|COMP(?:RESSOR)?|PRE(?:AMP)?|EQ|STRIP))*)$"#)
+private let acquaSeparators = CharacterSet(charactersIn: " _-")
+
 private func acquaFamily(_ name: String) -> (String, String?) {
-    let expression = #"(?i)^([A-Z][A-Z -]*?)(?:[ _-]*([0-9]+(?:\.[0-9]+)*))?((?:[ _-]*(?:ZERO[ _-]*LATENCY|ZL|COMP(?:RESSOR)?|PRE(?:AMP)?|EQ|STRIP))*)$"#
-    guard let regex = try? NSRegularExpression(pattern: expression),
-          let match = regex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+    guard let match = acquaPattern.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
           let stemRange = Range(match.range(at: 1), in: name) else { return (name, nil) }
-    let stem = name[stemRange].trimmingCharacters(in: CharacterSet(charactersIn: " _-"))
+    let stem = name[stemRange].trimmingCharacters(in: acquaSeparators)
     guard stem.count >= 3 else { return (name, nil) }
     let number = Range(match.range(at: 2), in: name).map { String(name[$0]) }
     let suffix = Range(match.range(at: 3), in: name).map { String(name[$0]) } ?? ""
     // With no explicit separator or release number, keep ambiguous alphabetic names intact.
     guard number != nil || suffix.first.map({ " _-".contains($0) }) == true else { return (name, nil) }
-    let mode = suffix.trimmingCharacters(in: CharacterSet(charactersIn: " _-")).uppercased()
+    let mode = suffix.trimmingCharacters(in: acquaSeparators).uppercased()
     return (stem.uppercased(), [number.map { "版本 " + $0 }, mode.isEmpty ? nil : mode].compactMap { $0 }.joined(separator: " · "))
 }
 

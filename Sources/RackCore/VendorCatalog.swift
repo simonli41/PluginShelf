@@ -22,8 +22,9 @@ public enum VendorCatalog {
         recognizedName(name) ?? name
     }
 
-    static func recognizedName(_ name: String) -> String? {
-        let words = words(in: name)
+    static func recognizedName(_ name: String) -> String? { recognizedName(words(in: name)) }
+
+    private static func recognizedName(_ words: [String]) -> String? {
         if let brand = byAlias[words.joined()] { return brand }
         for suffix in legalSuffixes where words.suffix(suffix.count).elementsEqual(suffix) {
             if let brand = byAlias[words.dropLast(suffix.count).joined()] { return brand }
@@ -33,9 +34,10 @@ public enum VendorCatalog {
 
     static func declaredName(_ name: String?) -> String? {
         guard let name = name?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
-        let lookupKey = key(name)
+        let nameWords = words(in: name)
+        let lookupKey = nameWords.joined()
         guard lookupKey.contains(where: \.isLetter), !placeholders.contains(lookupKey) else { return nil }
-        return canonicalName(name)
+        return recognizedName(nameWords) ?? name
     }
 
     static func name(forBundleIdentifier identifier: String) -> String? {
