@@ -87,36 +87,8 @@ func installerNavigationAndActionsInSameWindow() async throws {
     #expect(installers.order == .largest && installers.fileSort.order != firstDirection)
     #expect(installers.visibleItems.map(\.name) == Array(firstNames.reversed()))
     #expect(installers.selectedItemID == file.lastPathComponent && installers.checkedItems.map(\.name) == [file.lastPathComponent])
-    // Locate the visible button on the rendered host, then send the click only to this fixture window.
     func press(suffix: String, in target: NSWindow? = nil) throws {
-        let clickWindow = target ?? window
-        let host = try #require(clickWindow.contentView)
-        host.layoutSubtreeIfNeeded()
-        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: bitmap)
-        let image = try #require(bitmap.cgImage)
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["zh-Hans", "en-US"]
-        request.usesLanguageCorrection = false
-        try VNImageRequestHandler(cgImage: image).perform([request])
-        let labels = (request.results ?? []).compactMap { $0.topCandidates(1).first }
-        func normalized(_ label: String) -> String {
-            label.filter { !$0.isWhitespace && !".…⋯".contains($0) }
-        }
-        let wanted = normalized(suffix)
-        let label = try #require(labels.first { normalized($0.string) == wanted } ??
-                                 labels.first { normalized($0.string).hasSuffix(wanted) },
-                                 "按钮文字 \(suffix)，当前窗口文字 \(labels.map(\.string))")
-        let box = try #require(try label.boundingBox(for: label.string.startIndex..<label.string.endIndex)).boundingBox
-        let point = host.convert(CGPoint(x: host.bounds.width * box.midX,
-            y: host.bounds.height * (host.isFlipped ? 1 - box.midY : box.midY)), to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: clickWindow.windowNumber, context: nil,
-                eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
-            clickWindow.sendEvent(event)
-        }
+        try pressFixtureButton(suffix, in: target ?? window)
     }
     // Introduce a named installer and a neutral plug-in bundle after the initial page scan.
     let named = downloads.appendingPathComponent("FabFilter Pro-Q 4.pkg")
@@ -200,4 +172,36 @@ func installerNavigationAndActionsInSameWindow() async throws {
     sidebar.selectRowIndexes(IndexSet(integer: libraryRow), byExtendingSelection: false)
     try await Task.sleep(for: .milliseconds(250))
     #expect(plugins.page == .library && host.window === window)
+}
+
+// Dispatch the native click only to this test window.
+@MainActor
+func pressFixtureButton(_ suffix: String, in clickWindow: NSWindow) throws {
+    let host = try #require(clickWindow.contentView)
+    host.layoutSubtreeIfNeeded()
+    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    let image = try #require(bitmap.cgImage)
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.recognitionLanguages = ["zh-Hans", "en-US"]
+    request.usesLanguageCorrection = false
+    try VNImageRequestHandler(cgImage: image).perform([request])
+    let labels = (request.results ?? []).compactMap { $0.topCandidates(1).first }
+    func normalized(_ label: String) -> String {
+        label.filter { !$0.isWhitespace && !".…⋯•·".contains($0) }
+    }
+    let wanted = normalized(suffix)
+    let label = try #require(labels.first { normalized($0.string) == wanted } ??
+                             labels.first { normalized($0.string).hasSuffix(wanted) },
+                             "按钮文字 \(suffix)，当前窗口文字 \(labels.map(\.string))")
+    let box = try #require(try label.boundingBox(for: label.string.startIndex..<label.string.endIndex)).boundingBox
+    let point = host.convert(CGPoint(x: host.bounds.width * box.midX,
+        y: host.bounds.height * (host.isFlipped ? 1 - box.midY : box.midY)), to: nil)
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: clickWindow.windowNumber, context: nil,
+            eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+        clickWindow.sendEvent(event)
+    }
 }

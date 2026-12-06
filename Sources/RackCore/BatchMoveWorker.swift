@@ -72,7 +72,10 @@ extension BatchMoveAuthorization {
             let source = -1, target = -1, file = -1;
             try {
                 const name = item.name;
-                if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\0")) throw Error("文件名无效");
+                const targetName = item.targetName;
+                for (const part of [name, targetName]) {
+                    if (!part || part === "." || part === ".." || part.includes("/") || part.includes("\0")) throw Error("文件名无效");
+                }
                 source = openDirectory(item.source);
                 target = openDirectory(item.destination);
                 file = $.openat(source, name, \#(O_EVTONLY | O_NOFOLLOW_ANY | O_CLOEXEC));
@@ -84,7 +87,7 @@ extension BatchMoveAuthorization {
                     if (children.isNil() || Number(children.count) !== 0) throw Error("目录已非空或无法读取");
                 }
                 if (!fm.fileExistsAtPath(path)) break;
-                if ($.renameatx_np(source, name, target, name, \#(RENAME_EXCL | RENAME_NOFOLLOW_ANY)) !== 0) throw systemError("移动失败");
+                if ($.renameatx_np(source, name, target, targetName, \#(RENAME_EXCL | RENAME_NOFOLLOW_ANY)) !== 0) throw systemError("移动失败");
             } catch (error) {
                 results[String(item.index)] = error.message;
             } finally {

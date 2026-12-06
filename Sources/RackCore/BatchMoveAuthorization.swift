@@ -16,19 +16,29 @@ struct AssistedMove: Encodable, Sendable {
 
     let index: Int
     let name: String
+    let targetName: String
     let source: Directory
     let destination: Directory
     let revision: String
     let requiresEmptyDirectory: Bool
 
     init(index: Int, from src: URL, to dest: URL, expected: Identity, requiresEmptyDirectory: Bool) throws {
+        func holdingName(_ url: URL) -> Bool {
+            let name = url.lastPathComponent
+            return name.hasPrefix(".PluginShelf-") && name.hasSuffix(".disabled") &&
+                UUID(uuidString: String(name.dropFirst(13).dropLast(9))) != nil
+        }
+        let localRename = src.deletingLastPathComponent().path == dest.deletingLastPathComponent().path &&
+            ((holdingName(src) && Format.allCases.contains { $0.suffix == dest.pathExtension.lowercased() })
+             || (holdingName(dest) && Format.allCases.contains { $0.suffix == src.pathExtension.lowercased() }))
         guard !expected.isLink, expected.isDirectory || expected.isFile,
-              src.lastPathComponent == dest.lastPathComponent,
+              src.lastPathComponent == dest.lastPathComponent || localRename,
               expected.device == (try Identity.read(dest.deletingLastPathComponent().path)).device else {
-            throw ShelfError("授权移动仅支持同卷上的同名普通文件或目录")
+            throw ShelfError("授权移动仅支持同卷插件暂存或同名文件移动")
         }
         self.index = index
         name = src.lastPathComponent
+        targetName = dest.lastPathComponent
         source = try Directory(src.deletingLastPathComponent())
         destination = try Directory(dest.deletingLastPathComponent())
         revision = try BatchFileAttributes.signature(at: src.path, fields: BatchFileAttributes.file)

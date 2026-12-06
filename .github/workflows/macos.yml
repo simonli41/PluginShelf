@@ -34,6 +34,8 @@ jobs:
       - run: swift test --disable-xctest
         env:
           PLUGIN_SHELF_TEST_ADMIN_BATCH: "1"
+          PLUGIN_SHELF_TEST_HOST_AU: "1"
+          PLUGIN_SHELF_TEST_HOST_VOLUME: "1"
       - run: swift build -c release
       - uses: actions/download-artifact@v4
         with:

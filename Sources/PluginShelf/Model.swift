@@ -46,6 +46,10 @@ final class Model: ObservableObject {
     @Published var savedSearches: [SavedSearch] = []
     @Published var receiptDates: [String: Date] = [:]
     @Published var organizePlan: OrganizationPlan?
+    @Published var hostPanel = false
+    @Published var hostPlan: HostVisibilityPlan?
+    @Published var hostResult: HostVisibilityResult?
+    @Published var hostRoots: [String]
     @Published var plan: Plan?
     @Published var message: String?
     @Published var busy: String?
@@ -63,6 +67,7 @@ final class Model: ObservableObject {
     let defaults: UserDefaults
     init(layout: RackCore.Layout = Layout(), defaults: UserDefaults = .standard) {
         self.layout = layout; self.defaults = defaults
+        hostRoots = defaults.stringArray(forKey: "hostScanFolders") ?? []
         filters = Set(defaults.stringArray(forKey: "protectedPaths") ?? [])
         ignored = Set(defaults.stringArray(forKey: "ignoredReceipts") ?? [])
         favorites = Set(defaults.stringArray(forKey: "catalogFavorites") ?? [])
@@ -249,7 +254,7 @@ final class Model: ObservableObject {
             self.scanAfterOperation(result)
         }
     }
-    private func batchAuthorizationProgress() -> @Sendable (Int) -> Void {
+    func batchAuthorizationProgress() -> @Sendable (Int) -> Void {
         let id = operationID
         return { count in
             Task { @MainActor in
@@ -295,7 +300,7 @@ final class Model: ObservableObject {
         }
     }
     func cancelWork() { activeTask?.cancel() }
-    private func run(_ title: String, _ work: @escaping () async throws -> Void) {
+    func run(_ title: String, _ work: @escaping () async throws -> Void) {
         guard busy == nil else { return }
         let id = UUID()
         operationID = id

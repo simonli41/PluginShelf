@@ -83,7 +83,10 @@ struct MainView: View {
             .navigationSplitViewColumnWidth(min: 164, ideal: 198, max: 246)
         } detail: {
             VStack(alignment: .leading, spacing: 16) {
-                ShelfHeading(title: m.page.rawValue, subtitle: subtitle)
+                HStack(spacing: 8) {
+                    ShelfHeading(title: m.page.rawValue, subtitle: subtitle)
+                    if m.page == .library { HostVisibilityControls().disabled(m.busy != nil || !m.inventoryReady) }
+                }
                 Group {
                     switch m.page {
                     case .library: LibraryView()
@@ -135,6 +138,7 @@ struct MainView: View {
         .shelfType(.body)
         .tint(colors.primary)
         .onChange(of: m.page) { _, page in if page == .receipts { m.loadReceipts() } }
+        .sheet(isPresented: $m.hostPanel) { HostVisibilitySheet().environmentObject(m) }
         .sheet(item: $m.plan) { plan in DeactivationSheet(plan: plan, finder: finder).environmentObject(m) }
         .sheet(item: $m.organizePlan) { plan in OrganizationSheet(plan: plan).environmentObject(m) }
         .sheet(isPresented: $rules) { RulesView().environmentObject(m) }
