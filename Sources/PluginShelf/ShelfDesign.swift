@@ -101,6 +101,7 @@ enum ShelfMetrics {
 enum ShelfMotion {
     static let spatial = Animation.spring(duration: 0.28, bounce: 0.16)
     static let effects = Animation.easeOut(duration: 0.14)
+    static let inspector = Animation.smooth(duration: 0.18, extraBounce: 0)
 }
 
 struct ShelfRowSecondary: ShapeStyle {
@@ -184,14 +185,12 @@ struct ShelfButtonStyle: ButtonStyle {
 }
 
 struct ShelfChoices<Value: Hashable>: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hovered: Int?
     @Binding var selection: Value
     let label: String
     let choices: [(String, Value)]
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 4) {
             ForEach(choices.indices, id: \.self) { index in
                 let choice = choices[index]
                 let selected = choice.1 == selection
@@ -200,51 +199,64 @@ struct ShelfChoices<Value: Hashable>: View {
                 } label: {
                     Text(choice.0).fixedSize()
                 }
-                .buttonStyle(ShelfChoiceStyle(selected: selected, hovered: hovered == index,
-                                              leading: index == 0, trailing: index == choices.count - 1))
-                .onHover { inside in
-                    if inside { hovered = index }
-                    else if hovered == index { hovered = nil }
-                }
+                .buttonStyle(ShelfChoiceStyle(selected: selected, leading: index == 0, trailing: index == choices.count - 1))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .animation(reduceMotion ? nil : ShelfMotion.spatial, value: selection)
-        .animation(reduceMotion ? nil : ShelfMotion.effects, value: hovered)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }
 
     private struct ShelfChoiceStyle: ButtonStyle {
-        @Environment(\.shelfColors) private var colors
         let selected: Bool
-        let hovered: Bool
         let leading: Bool
         let trailing: Bool
 
         func makeBody(configuration: Configuration) -> some View {
-            let shape = UnevenRoundedRectangle(topLeadingRadius: selected || leading ? 17 : 6,
-                                               bottomLeadingRadius: selected || leading ? 17 : 6,
-                                               bottomTrailingRadius: selected || trailing ? 17 : 6,
-                                               topTrailingRadius: selected || trailing ? 17 : 6)
-            let ink = selected ? colors.onRowSelection : colors.muted
-            return HStack(spacing: 5) {
-                if selected {
-                    Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
-                        .accessibilityHidden(true)
-                }
-                configuration.label
+            Face(label: configuration.label, selected: selected, pressed: configuration.isPressed,
+                 leading: leading, trailing: trailing)
+        }
+
+        private struct Face: View {
+            @Environment(\.shelfColors) private var colors
+            @Environment(\.isEnabled) private var enabled
+            @Environment(\.accessibilityReduceMotion) private var reduceMotion
+            @State private var hovered = false
+            let label: ButtonStyleConfiguration.Label
+            let selected: Bool
+            let pressed: Bool
+            let leading: Bool
+            let trailing: Bool
+
+            var body: some View {
+                let shape = UnevenRoundedRectangle(topLeadingRadius: leading ? 13 : 7,
+                                                   bottomLeadingRadius: leading ? 13 : 7,
+                                                   bottomTrailingRadius: trailing ? 13 : 7,
+                                                   topTrailingRadius: trailing ? 13 : 7)
+                let ink = selected ? colors.onRowSelection : colors.muted
+                label
+                    .shelfType(.label, weight: .medium)
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: ShelfMetrics.compactHeight, minHeight: ShelfMetrics.compactHeight)
+                    .background {
+                        shape.fill(selected ? colors.rowSelection : colors.container)
+                        if enabled && (pressed || hovered) { shape.fill(ink.opacity(pressed ? 0.12 : 0.07)) }
+                        shape.strokeBorder(selected ? colors.primary.opacity(0.72) : colors.controlOutline,
+                                           lineWidth: colors.controlBorderWidth)
+                    }
+                    .overlay(alignment: .bottom) {
+                        Capsule().fill(ink)
+                            .frame(width: 13, height: colors.showBorders ? 3 : 2)
+                            .opacity(selected ? 1 : 0)
+                            .padding(.bottom, 3)
+                            .accessibilityHidden(true).allowsHitTesting(false)
+                    }
+                    .contentShape(shape)
+                    .animation(reduceMotion ? nil : ShelfMotion.effects, value: selected)
+                    .animation(reduceMotion ? nil : ShelfMotion.effects, value: hovered)
+                    .onHover { hovered = $0 }
             }
-            .shelfType(.label, weight: selected ? .bold : .medium)
-            .foregroundStyle(ink)
-            .padding(.horizontal, 11)
-            .frame(minWidth: ShelfMetrics.compactHeight, minHeight: ShelfMetrics.compactHeight)
-            .background {
-                shape.fill(selected ? colors.rowSelection : colors.container)
-                shape.fill(ink.opacity(configuration.isPressed ? 0.12 : (hovered ? 0.08 : 0)))
-                shape.strokeBorder(colors.controlOutline, lineWidth: colors.controlBorderWidth)
-            }
-            .contentShape(shape)
         }
     }
 }
@@ -318,30 +330,29 @@ struct ShelfSearchField: View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium))
                 .foregroundStyle(colors.muted).accessibilityHidden(true)
-            ZStack(alignment: .leading) {
-                if text.isEmpty {
-                    Text(prompt).foregroundStyle(colors.muted).lineLimit(1)
-                        .accessibilityHidden(true).allowsHitTesting(false)
+            TextField("", text: $text, prompt: Text(prompt).foregroundStyle(colors.muted))
+                .textFieldStyle(.plain)
+                .shelfType(.body)
+                .foregroundStyle(colors.ink)
+                .focused(editing)
+                .accessibilityLabel(label)
+            if shortcut != nil || !text.isEmpty {
+                Group {
+                    if !text.isEmpty {
+                        Button {
+                            text = ""
+                            editing.wrappedValue = true
+                        } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(ShelfButtonStyle(.quiet, compact: true, iconOnly: true))
+                            .accessibilityLabel("清空" + label)
+                    } else if let shortcut {
+                        Text(shortcut)
+                            .shelfType(.data, weight: .medium)
+                            .foregroundStyle(colors.muted)
+                            .accessibilityHidden(true)
+                    }
                 }
-                TextField("", text: $text)
-                    .textFieldStyle(.plain)
-                    .foregroundStyle(colors.ink)
-                    .focused(editing)
-                    .accessibilityLabel(label)
-            }.shelfType(.body)
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                    editing.wrappedValue = true
-                } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(ShelfButtonStyle(.quiet, compact: true, iconOnly: true))
-                    .accessibilityLabel("清空" + label)
-            } else if let shortcut {
-                Text(shortcut)
-                    .shelfType(.data, weight: .medium)
-                    .foregroundStyle(colors.muted)
-                    .accessibilityHidden(true)
-                    .padding(.trailing, 5)
+                .frame(width: ShelfMetrics.compactHeight, height: ShelfMetrics.compactHeight)
             }
         }
         .padding(.leading, 15)

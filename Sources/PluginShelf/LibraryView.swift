@@ -34,11 +34,11 @@ struct LibraryView: View {
                     if showInspector {
                         inspector(selected, families: families)
                             .frame(width: inspectorWidth)
-                            .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .trailing)))
+                            .transition(.opacity)
                     }
                 }
                 .frame(maxHeight: .infinity)
-                .animation(reduceMotion ? nil : ShelfMotion.spatial, value: showInspector)
+                .animation(reduceMotion ? nil : ShelfMotion.inspector, value: showInspector)
                 footer(rows, selected: selected)
             }
         }

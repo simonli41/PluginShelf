@@ -99,6 +99,7 @@ struct MainView: View {
                 .frame(maxHeight: .infinity)
                 .disabled(m.page != .installers && m.busy != nil)
                 .transition(.opacity)
+                .animation(reduceMotion ? nil : ShelfMotion.effects, value: m.page)
                 if m.page != .installers && !m.warnings.isEmpty {
                     Button("查看 \(m.warnings.count) 条扫描提示", systemImage: "exclamationmark.triangle") {
                         warnings = true
@@ -109,7 +110,6 @@ struct MainView: View {
             .padding(.top, 16)
             .padding(.bottom, 16)
             .background(colors.surface)
-            .animation(reduceMotion ? nil : ShelfMotion.effects, value: m.page)
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {

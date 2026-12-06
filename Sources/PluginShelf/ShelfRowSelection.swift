@@ -24,12 +24,18 @@ private struct RowSelectionAnchor: NSViewRepresentable {
     func makeNSView(context: Context) -> Anchor { Anchor() }
 
     func updateNSView(_ view: Anchor, context: Context) {
-        view.fill = fill
-        view.attachToTable()
+        view.apply(fill)
     }
 
     final class Anchor: NSView {
-        var fill: CGColor?
+        private var fill: CGColor?
+        private weak var attachedRow: NSTableRowView?
+
+        func apply(_ fill: CGColor) {
+            if self.fill == fill, attachedRow != nil { return }
+            self.fill = fill
+            attachToTable()
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -42,6 +48,7 @@ private struct RowSelectionAnchor: NSViewRepresentable {
         }
 
         func attachToTable() {
+            attachedRow = nil
             guard window != nil, let fill else { return }
             // A cell anchor can only style the table that contains that cell.
             var ancestor = superview
@@ -49,6 +56,7 @@ private struct RowSelectionAnchor: NSViewRepresentable {
             guard let row = ancestor as? NSTableRowView,
                   let table = row.enclosingScrollView?.documentView as? NSTableView else { return }
 
+            attachedRow = row
             TableSelectionDrawing.attach(to: table, fill: fill)
         }
     }
@@ -60,6 +68,7 @@ private final class TableSelectionDrawing: NSObject {
     private weak var table: NSTableView?
     private var fill: CGColor
     private var updatePending = false
+    private var backdrops: [ObjectIdentifier: SelectionBackdropLayer] = [:]
 
     static func attach(to table: NSTableView, fill: CGColor) {
         let drawing: TableSelectionDrawing
@@ -110,31 +119,31 @@ private final class TableSelectionDrawing: NSObject {
         guard let table, table.window != nil else { return }
         if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
 
-        let selected = table.selectedRowIndexes
+        let range = table.rows(in: table.visibleRect)
+        let visible = range.location == NSNotFound ? [] : IndexSet(integersIn: range.location..<(range.location + range.length))
+        let selected = table.selectedRowIndexes.intersection(visible)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
 
-        table.enumerateAvailableRowViews { row, index in
-            let existing = row.layer?.sublayers?.first { $0 is SelectionBackdropLayer }
-            guard selected.contains(index) else {
-                existing?.removeFromSuperlayer()
-                return
-            }
-            let frame = row.bounds.insetBy(dx: 8, dy: 1)
-            if let existing {
-                if existing.frame != frame { existing.frame = frame }
-                if existing.backgroundColor != self.fill { existing.backgroundColor = self.fill }
-            } else {
+        var updated: [ObjectIdentifier: SelectionBackdropLayer] = [:]
+        for index in selected {
+            guard let row = table.rowView(atRow: index, makeIfNecessary: false) else { continue }
+            let identifier = ObjectIdentifier(row)
+            let layer = backdrops.removeValue(forKey: identifier) ?? SelectionBackdropLayer()
+            if layer.superlayer == nil {
                 row.wantsLayer = true
-                let layer = SelectionBackdropLayer()
-                layer.frame = frame
+                row.layer?.insertSublayer(layer, at: 0)
                 layer.cornerRadius = 7
                 layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-                layer.backgroundColor = self.fill
-                row.layer?.insertSublayer(layer, at: 0)
             }
+            let frame = row.bounds.insetBy(dx: 8, dy: 1)
+            if layer.frame != frame { layer.frame = frame }
+            if layer.backgroundColor != fill { layer.backgroundColor = fill }
+            updated[identifier] = layer
         }
+        for layer in backdrops.values { layer.removeFromSuperlayer() }
+        backdrops = updated
     }
 }
 

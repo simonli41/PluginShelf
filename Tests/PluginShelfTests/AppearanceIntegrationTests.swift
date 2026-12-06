@@ -85,3 +85,27 @@ private struct PaletteProbe: View {
         colors.surface.onChange(of: colors.dark, initial: true) { _, dark in observe(dark) }
     }
 }
+
+@MainActor @Test func shelfPalettePreservesReadingContrast() throws {
+    func luminance(_ color: Color) throws -> Double {
+        let rgb = try #require(NSColor(color).usingColorSpace(.sRGB))
+        func linear(_ channel: CGFloat) -> Double {
+            channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+    }
+    for dark in [false, true] {
+        for contrast in [false, true] {
+            let colors = ShelfColors(dark: dark, contrast: contrast, showBorders: contrast)
+            for (name, ink, background) in [
+                ("窗体正文", colors.ink, colors.surface), ("次要正文", colors.muted, colors.panel),
+                ("侧栏文字", colors.muted, colors.container), ("主要按钮", colors.onPrimary, colors.primary),
+                ("侧栏选中", colors.onSidebarSelection, colors.sidebarSelection),
+                ("表格选中", colors.onRowSelection, colors.rowSelection), ("错误提示", colors.onErrorContainer, colors.errorContainer)
+            ] {
+                let a = try luminance(ink), b = try luminance(background)
+                #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 4.5, "\(name) · dark=\(dark) · contrast=\(contrast)")
+            }
+        }
+    }
+}
