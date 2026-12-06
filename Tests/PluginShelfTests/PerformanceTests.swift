@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Darwin
 import InstallerShelfCore
 import InstallerShelfWorkflow
@@ -200,6 +201,39 @@ func performanceInstallers() async throws {
         model.toggleAll(items)
         return model.checkedItems.count
     }
+}
+
+@MainActor @Test(.enabled(if: PerformanceProbe.enabled))
+func performanceRecognition() async throws {
+    let f = try PerformanceFixture()
+    try FileManager.default.createDirectory(at: f.downloads, withIntermediateDirectories: false)
+    for index in 0..<72 {
+        let stem = index.isMultiple(of: 2) ? "FabFilter Pro-Q" : "Keyboard Maps"
+        try Data("Synthetic non-installable fixture".utf8)
+            .write(to: f.downloads.appendingPathComponent("\(stem) \(index).pkg"))
+    }
+    var samples: [UInt64] = [], publications: [Int] = [], checksum = 0
+    for step in 0..<6 {
+        let model = ShelfModel(store: f.store)
+        let start = DispatchTime.now().uptimeNanoseconds
+        model.startPluginRecognition()
+        let report = try #require(model.recognitionReport)
+        var updates = 0
+        let observer = report.objectWillChange.sink { updates += 1 }
+        let deadline = ContinuousClock.now + .seconds(20)
+        while report.isRunning && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        observer.cancel()
+        try #require(report.phase == .complete && report.completed == 72)
+        if step > 0 {
+            samples.append(DispatchTime.now().uptimeNanoseconds - start)
+            publications.append(updates)
+            checksum += report.completed + (report.groups[.possible]?.count ?? 0)
+        }
+    }
+    PerformanceProbe.emit("recognition.file-batch.72", samples, checksum: checksum)
+    print("SHELF_PERF_NOTE\trecognition.file-batch.72\treportPublications=\(publications)")
 }
 
 @MainActor @Test(.enabled(if: PerformanceProbe.enabled && PerformanceProbe.includeWindow))

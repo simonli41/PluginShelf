@@ -68,10 +68,12 @@ enum PluginNameCatalog {
     private static let resourceSuffixes: Set<String> = ["pdf", "txt", "md", "html", "wav", "aif", "aiff", "mp3",
         "mid", "midi", "nki", "nksf", "fxp", "fxb", "vstpreset", "aupreset", "png", "jpg"]
     private static let locale = Locale(identifier: "en_US_POSIX")
+    private static let separators = CharacterSet.alphanumerics.inverted
+    private static let containers: Set<String> = ["pkg", "mpkg", "dmg", "iso", "zip", "rar", "7z", "xip", "app", "exe", "msi", "cab"]
 
     private static func key(_ value: String) -> String {
         value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale)
-            .components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
+            .components(separatedBy: separators).joined()
     }
 
     private struct Product {
@@ -90,7 +92,24 @@ enum PluginNameCatalog {
         }
     }
     private static let keywordKeys = keywords.map { ($0, key($0)) }
-    private static let accessoryKeys = accessories.map(key)
+    private struct ProductHit {
+        let index: Int
+        let needsBrand: Bool
+    }
+
+    private static let productsByKey: [String: [ProductHit]] = {
+        var matches: [String: [ProductHit]] = [:]
+        for (index, product) in products.enumerated() {
+            matches[product.key, default: []].append(ProductHit(index: index, needsBrand: product.qualified))
+            for brand in product.brandKeys {
+                matches[brand + product.key, default: []].append(ProductHit(index: index, needsBrand: false))
+            }
+        }
+        return matches
+    }()
+    private static let accessoryKeys = Set(accessories.map(key))
+    private static let unicodeAccessoryKeys = accessoryKeys.filter { $0.first?.isASCII == false }
+    private static let unicodeProductKeys = productsByKey.keys.filter { $0.first?.isASCII == false }
 
     struct Clues {
         let excluded: Bool
@@ -99,13 +118,13 @@ enum PluginNameCatalog {
 
     static func clues(for name: String) -> Clues {
         let file = name as NSString
-        guard !resourceSuffixes.contains(file.pathExtension.lowercased()) else { return Clues(excluded: true, match: nil) }
+        let suffix = file.pathExtension.lowercased()
+        guard !resourceSuffixes.contains(suffix) else { return Clues(excluded: true, match: nil) }
         // Only strip known container extensions. A dotted version may itself be the end of a folder name.
-        let containers = ["pkg", "mpkg", "dmg", "iso", "zip", "rar", "7z", "xip", "app", "exe", "msi", "cab"]
-        let stem = containers.contains(file.pathExtension.lowercased()) ? file.deletingPathExtension : name
+        let stem = containers.contains(suffix) ? file.deletingPathExtension : name
         let text = stem.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: locale)
         let separated = wordBreak.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
-        let words = separated.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        let words = separated.lowercased().components(separatedBy: separators).filter { !$0.isEmpty }
         var terms = Set<String>()
         for start in words.indices {
             var term = ""
@@ -117,14 +136,17 @@ enum PluginNameCatalog {
         func matches(_ key: String) -> Bool {
             terms.contains(key) || (key.first.map { !$0.isASCII } == true && text.contains(key))
         }
-        guard !accessoryKeys.contains(where: matches) else { return Clues(excluded: true, match: nil) }
+        guard accessoryKeys.isDisjoint(with: terms), !unicodeAccessoryKeys.contains(where: text.contains)
+        else { return Clues(excluded: true, match: nil) }
 
         var reasons: [String] = []
-        if let product = products.first(where: { product in
-            let brandPresent = product.brandKeys.contains(where: matches)
-            return (matches(product.key) && (!product.qualified || brandPresent)) ||
-                product.brandKeys.contains { matches($0 + product.key) }
-        }) {
+        // Keep the catalog's original priority when one name contains several products.
+        let candidates = terms.union(unicodeProductKeys.filter(text.contains))
+        let first = candidates.lazy.flatMap { productsByKey[$0] ?? [] }.filter { hit in
+            !hit.needsBrand || products[hit.index].brandKeys.contains(where: matches)
+        }.map(\.index).min()
+        if let first {
+            let product = products[first]
             reasons.append("产品名匹配 \(product.brand) \(product.name)")
         }
         if let (keyword, _) = keywordKeys.first(where: { matches($0.1) }) {
