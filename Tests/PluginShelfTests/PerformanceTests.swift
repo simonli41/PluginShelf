@@ -285,4 +285,5 @@ func performanceWindow() async throws {
     let table = try #require(locate(host))
     try await sample("window.scroll.3600") { step in table.scrollRowToVisible((step * 51) % table.numberOfRows) }
     try #require(table.numberOfRows == 3_600)
+    try await sample("window.receipt-progress.3600") { step in model.receiptProgress = "fixture \(step)" }
 }
