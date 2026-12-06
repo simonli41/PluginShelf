@@ -119,6 +119,8 @@ public struct CatalogItem: Identifiable, Sendable {
     public var dateSource: String { receiptDate != nil ? "安装收据" : date != nil ? "文件创建时间" : "无日期记录" }
     public let familyKey: String
     public let canonicalVendor: String
+    fileprivate static let searchSeparator = "\u{1f}"
+    fileprivate let searchableText: String
 
     public init(_ plugin: Plugin, receiptDate: Date? = nil, override: CatalogOverride? = nil, favorite: Bool = false,
                 relatedKind: PluginKind? = nil) {
@@ -131,6 +133,19 @@ public struct CatalogItem: Identifiable, Sendable {
         familyKey = folded(vendor) + "\u{1f}" + folded(family)
         canonicalVendor = VendorCatalog.canonicalName(vendor)
         variant = plugin.metadata?.variant
+        searchableText = folded(Self.searchValues(plugin, vendor: vendor, family: family, kind: kind, variant: variant)
+                                     .joined(separator: Self.searchSeparator))
+    }
+
+    fileprivate func matchesText(_ value: String, literalSeparator: Bool) -> Bool {
+        if !literalSeparator { return searchableText.contains(value) }
+        return Self.searchValues(plugin, vendor: vendor, family: family, kind: kind, variant: variant)
+            .contains { folded($0).contains(value) }
+    }
+
+    private static func searchValues(_ plugin: Plugin, vendor: String, family: String, kind: PluginKind, variant: String?) -> [String] {
+        [plugin.name, plugin.bundleID, plugin.path, plugin.version, plugin.format.rawValue, vendor, family, variant ?? "", kind.rawValue]
+            + kind.synonyms + (plugin.metadata?.tags ?? [])
     }
 
     public func matches(_ query: String) -> Bool {
@@ -148,6 +163,7 @@ public struct CatalogQuery {
         let target: Target
         let value: String
         let negative: Bool
+        let literalSeparator: Bool
 
         init(field: String, value: String, negative: Bool) {
             self.negative = negative
@@ -167,6 +183,7 @@ public struct CatalogQuery {
             }
             if case .all = target, !field.isEmpty { self.value = field + ":" + value }
             else { self.value = value }
+            literalSeparator = self.value.contains(CatalogItem.searchSeparator)
         }
 
         func matches(_ item: CatalogItem) -> Bool {
@@ -188,13 +205,7 @@ public struct CatalogQuery {
                 case .orderedDescending: return date >= threshold.end
                 case .orderedSame: return date >= threshold.start && date < threshold.end
                 }
-            case .all:
-                if contains(plugin.name) || contains(plugin.bundleID) || contains(plugin.path) || contains(plugin.version)
-                    || contains(plugin.format.rawValue) || contains(item.vendor) || contains(item.family)
-                    || contains(item.variant ?? "") || contains(item.kind.rawValue) {
-                    return true
-                }
-                return item.kind.synonyms.contains(where: contains) || plugin.metadata?.tags.contains(where: contains) == true
+            case .all: return item.matchesText(value, literalSeparator: literalSeparator)
             }
         }
     }

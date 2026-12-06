@@ -426,3 +426,14 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     #expect(!CatalogItem(row, receiptDate: day).matches("date:2023-02-29"))
     #expect(CatalogItem(row, receiptDate: day).matches("-date:2023-02-29"))
 }
+
+@Test func catalogTextMatchesIndividualSearchValuesAndPreservesUnicodeFolding() throws {
+    let f = try Fixture()
+    let file = try f.plugin("Résumé Delay.vst3")
+    let match = try #require(scan(f.layout).plugins.first { $0.path == file.path })
+    let row = CatalogItem(match)
+    #expect(row.matches(#""ＲＥＳＵＭＥ Delay""#))
+    #expect(row.matches("idécho") == false)
+    #expect(row.matches("id:test.echo"))
+    #expect(!row.matches("\"Résumé Delay\u{1f}test.echo\""))
+}
