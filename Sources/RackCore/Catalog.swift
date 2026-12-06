@@ -136,11 +136,62 @@ public struct CatalogItem: Identifiable, Sendable {
 
 public struct CatalogQuery {
     private struct Term {
-        let field: String
+        enum Target {
+            case all, vendor, vendorAlias(String), kind, format, version, family, path, identifier
+            case date(Date?, ComparisonResult)
+        }
+
+        let target: Target
         let value: String
         let negative: Bool
+
+        init(field: String, value: String, negative: Bool) {
+            self.negative = negative
+            switch field {
+            case "vendor", "厂家", "厂商":
+                target = VendorCatalog.recognizedName(value).map(Target.vendorAlias) ?? .vendor
+            case "type", "类型": target = .kind
+            case "format", "格式": target = .format
+            case "version", "版本": target = .version
+            case "family", "产品": target = .family
+            case "path", "路径": target = .path
+            case "id": target = .identifier
+            case "after", "晚于": target = .date(day(value), .orderedDescending)
+            case "before", "早于": target = .date(day(value), .orderedAscending)
+            case "date", "日期": target = .date(day(value), .orderedSame)
+            default: target = .all
+            }
+            if case .all = target, !field.isEmpty { self.value = field + ":" + value }
+            else { self.value = value }
+        }
+
+        func matches(_ item: CatalogItem, calendar: Calendar) -> Bool {
+            let plugin = item.plugin
+            func contains(_ input: String) -> Bool { folded(input).contains(value) }
+            switch target {
+            case .vendor: return contains(item.vendor)
+            case .vendorAlias(let name): return VendorCatalog.canonicalName(item.vendor) == name
+            case .kind: return contains(item.kind.rawValue) || item.kind.synonyms.contains(where: contains)
+            case .format: return contains(plugin.format.rawValue)
+            case .version: return contains(plugin.version) || contains(item.variant ?? "")
+            case .family: return contains(item.family)
+            case .path: return contains(plugin.path)
+            case .identifier: return contains(plugin.bundleID)
+            case let .date(threshold, comparison):
+                guard let threshold, let date = item.date else { return false }
+                return calendar.compare(date, to: threshold, toGranularity: .day) == comparison
+            case .all:
+                if contains(plugin.name) || contains(plugin.bundleID) || contains(plugin.path) || contains(plugin.version)
+                    || contains(plugin.format.rawValue) || contains(item.vendor) || contains(item.family)
+                    || contains(item.variant ?? "") || contains(item.kind.rawValue) {
+                    return true
+                }
+                return item.kind.synonyms.contains(where: contains) || plugin.metadata?.tags.contains(where: contains) == true
+            }
+        }
     }
     private let terms: [Term]
+    private let calendar = Calendar.current
 
     public init(_ text: String) {
         var tokens: [String] = [], token = "", quoted = false
@@ -163,39 +214,7 @@ public struct CatalogQuery {
     }
 
     public func matches(_ item: CatalogItem) -> Bool {
-        let p = item.plugin
-        let all = [p.name, p.bundleID, p.path, p.version, p.format.rawValue, item.vendor, item.family,
-                   item.variant ?? "", item.kind.rawValue] + item.kind.synonyms + (p.metadata?.tags ?? [])
-        return terms.allSatisfy { term in
-            let fields: [String]
-            switch term.field {
-            case "vendor", "厂家", "厂商":
-                if let brand = VendorCatalog.recognizedName(term.value) {
-                    return (VendorCatalog.canonicalName(item.vendor) == brand) != term.negative
-                }
-                fields = [item.vendor]
-            case "type", "类型": fields = [item.kind.rawValue] + item.kind.synonyms
-            case "format", "格式": fields = [p.format.rawValue]
-            case "version", "版本": fields = [p.version, item.variant ?? ""]
-            case "family", "产品": fields = [item.family]
-            case "path", "路径": fields = [p.path]
-            case "id": fields = [p.bundleID]
-            case "after", "before", "date", "晚于", "早于", "日期":
-                guard let date = item.date, let threshold = day(term.value) else { return term.negative }
-                let calendar = Calendar.current
-                let comparison = calendar.compare(date, to: threshold, toGranularity: .day)
-                let matched: Bool
-                switch term.field {
-                case "after", "晚于": matched = comparison == .orderedDescending
-                case "before", "早于": matched = comparison == .orderedAscending
-                default: matched = comparison == .orderedSame
-                }
-                return matched != term.negative
-            case "": fields = all
-            default: return all.contains { folded($0).contains(term.field + ":" + term.value) } != term.negative
-            }
-            return fields.contains { folded($0).contains(term.value) } != term.negative
-        }
+        terms.allSatisfy { $0.matches(item, calendar: calendar) != $0.negative }
     }
 }
 
