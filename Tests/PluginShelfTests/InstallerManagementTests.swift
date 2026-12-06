@@ -94,6 +94,11 @@ import Testing
     try await capture("installers")
     try await capture("installers-dark", dark: true)
     try await capture("installers-compact", compact: true)
+    if let previews {
+        try await render(MainView().environment(plugins), defaults: defaults,
+                         in: previews.appendingPathComponent("installers-1000.png"), dark: true,
+                         width: 1000, height: 640, installers: installers)
+    }
     installers.format = .zip
     #expect(installers.checkedItems.map(\.name) == ["Desk Effects.zip"])
     installers.scope = .review

@@ -117,6 +117,15 @@ private func renderLibraryPreviews(from model: Model, defaults: UserDefaults, di
         try await render(MainView().environment(preview), defaults: defaults, in: directory.appendingPathComponent("compact.png"),
                          width: 890, height: 560)
 
+        try await render(MainView().environment(preview), defaults: defaults, in: directory.appendingPathComponent("library-1000.png"),
+                         dark: true, width: 1000, height: 640)
+        try await render(MainView().environment(preview), defaults: defaults, in: directory.appendingPathComponent("library-contrast.png"),
+                         width: 1000, height: 640, increasedContrast: true)
+        preview.query = "Missing pattern"
+        try await render(MainView().environment(preview), defaults: defaults, in: directory.appendingPathComponent("library-empty.png"),
+                         width: 890, height: 560)
+        preview.query = ""
+
         let date = Date()
         let desk = Receipt(id: "example.deskaudio.delay", version: "1.2.0", date: date, base: "/", plugins: delays.map(\.id))
         let harbor = Receipt(id: "example.harbordsp.effects", version: "1.2.0", date: date, base: "/",
@@ -132,18 +141,22 @@ private func renderLibraryPreviews(from model: Model, defaults: UserDefaults, di
 
 @MainActor
 func render<Content: View>(_ content: Content, defaults: UserDefaults, in location: URL, dark: Bool = false,
-                                  width: CGFloat = 1280, height: CGFloat = 740, installers: ShelfModel? = nil) async throws {
+                                  width: CGFloat = 1280, height: CGFloat = 740, installers: ShelfModel? = nil, increasedContrast: Bool = false) async throws {
     _ = NSApplication.shared
     let host = NSHostingView(rootView: content.environmentObject(installers ?? ShelfModel()).defaultAppStorage(defaults)
         .environment(\.controlActiveState, .key)
         .environment(\.locale, Locale(identifier: "zh_CN")))
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    let appearance: NSAppearance.Name = dark
+        ? (increasedContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
+        : (increasedContrast ? .accessibilityHighContrastAqua : .aqua)
+    window.appearance = NSAppearance(named: appearance)
+    window.isReleasedWhenClosed = false
     window.title = "PluginShelf"
     window.contentView = host
     window.makeKeyAndOrderFront(nil)
-    defer { window.orderOut(nil) }
+    defer { window.close() }
     try await Task.sleep(nanoseconds: 650_000_000)
     host.layoutSubtreeIfNeeded()
     let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
