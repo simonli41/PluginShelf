@@ -126,13 +126,28 @@ final class Model {
         detailsTask?.cancel(); selectedPackage = nil; details = PackageDetails(); packageSelection = []
         receipts = []; receiptReady = false; receiptWarnings = []
         run("正在扫描插件目录") { [layout] in
-            let inventory = await Task.detached { scan(layout) }.value
-            self.inventory = inventory; self.inventoryReady = true
-            self.selected.formIntersection(inventory.plugins.map(\.id))
+            await self.reloadInventory()
             (self.history, self.historyWarnings) = try await Task.detached { try Vault(layout).readHistory() }.value
             self.loadReceipts()
         }
     }
+    func reloadInventory() async {
+        let layout = self.layout
+        let revision = catalogRevision
+        let dates = receiptDates, overrides = self.overrides, favorites = self.favorites
+        let sort = catalogSort
+        let (scanned, data, indices) = await Task.detached {
+            let scanned = scan(layout)
+            let data = CatalogData(scanned.plugins, receiptDates: dates, overrides: overrides, favorites: favorites)
+            return (scanned, data, data.indices(sortedBy: sort))
+        }.value
+        let inputsMatch = revision == catalogRevision
+        inventory = scanned
+        if inputsMatch { cachedCatalog = CatalogIndex(data, preparedOrder: (sort, indices)) }
+        inventoryReady = true
+        selected.formIntersection(scanned.plugins.map(\.id))
+    }
+
     func loadReceipts() {
         guard !receiptReady && !scanningReceipts else { return }
         scanningReceipts = true; receiptProgress = "准备读取安装收据"

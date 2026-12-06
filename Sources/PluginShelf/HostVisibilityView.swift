@@ -64,9 +64,7 @@ extension Model {
             let result: Result<Batch, Error>
             do { result = .success(try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }) }
             catch { result = .failure(error) }
-            let inventory = await Task.detached { scan(layout) }.value
-            self.inventory = inventory
-            self.selected.formIntersection(inventory.plugins.map(\.id))
+            await self.reloadInventory()
             (self.history, self.historyWarnings) = try await Task.detached { try vault.readHistory() }.value
             guard case let .success(batch) = result else {
                 if case let .failure(error) = result {

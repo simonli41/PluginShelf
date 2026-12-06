@@ -69,7 +69,8 @@ extension Model {
     var catalogIndex: CatalogIndex {
         _ = catalogRevision
         if let cachedCatalog { return cachedCatalog }
-        let index = CatalogIndex(inventory.plugins, receiptDates: receiptDates, overrides: overrides, favorites: favorites)
+        let data = CatalogData(inventory.plugins, receiptDates: receiptDates, overrides: overrides, favorites: favorites)
+        let index = CatalogIndex(data)
         cachedCatalog = index
         return index
     }
@@ -154,9 +155,10 @@ private struct CatalogRequest: Equatable {
 }
 
 final class CatalogIndex {
-    let items: [CatalogItem]
-    let families: [String: [CatalogItem]]
-    let vendors: [String]
+    private let data: CatalogData
+    var items: [CatalogItem] { data.items }
+    var families: [String: [CatalogItem]] { data.families }
+    var vendors: [String] { data.vendors }
 
     private var orderedIndices: [KeyPathComparator<CatalogItem>: [Int]] = [:]
     private var previous: (request: CatalogRequest, rows: [CatalogItem])?
@@ -187,8 +189,25 @@ final class CatalogIndex {
 
     private func order(for sort: KeyPathComparator<CatalogItem>) -> [Int] {
         if let cached = orderedIndices[sort] { return cached }
+        let indices = data.indices(sortedBy: sort)
+        orderedIndices[sort] = indices
+        return indices
+    }
+
+    init(_ data: CatalogData, preparedOrder: (KeyPathComparator<CatalogItem>, [Int])? = nil) {
+        self.data = data
+        if let (comparator, indices) = preparedOrder { orderedIndices[comparator] = indices }
+    }
+}
+
+struct CatalogData: Sendable {
+    let items: [CatalogItem]
+    let families: [String: [CatalogItem]]
+    let vendors: [String]
+
+    func indices(sortedBy sort: KeyPathComparator<CatalogItem>) -> [Int] {
         let usesDate = sort.keyPath == \CatalogItem.date
-        let indices = items.indices.sorted { left, right in
+        return items.indices.sorted { left, right in
             let a = items[left], b = items[right]
             if usesDate, (a.date == nil) != (b.date == nil) { return a.date != nil }
             let result = sort.compare(a, b)
@@ -196,8 +215,6 @@ final class CatalogIndex {
             let names = a.plugin.name.localizedStandardCompare(b.plugin.name)
             return names == .orderedSame ? a.id < b.id : names == .orderedAscending
         }
-        orderedIndices[sort] = indices
-        return indices
     }
 
     init(_ plugins: [Plugin], receiptDates: [String: Date], overrides: [String: CatalogOverride], favorites: Set<String>) {
