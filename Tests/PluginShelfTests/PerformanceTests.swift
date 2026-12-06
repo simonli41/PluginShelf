@@ -122,7 +122,8 @@ private final class PerformanceFixture {
 func performanceCatalog() throws {
     let f = try PerformanceFixture()
     let model = Model(layout: f.layout, defaults: f.defaults)
-    model.inventory.plugins = PerformanceFixture.plugins(3_600)
+    let fixture = PerformanceFixture.plugins(3_600)
+    model.inventory.plugins = fixture
     let rows = model.catalog
     let queries = ["Echo", "vendor:\"Solid State Logic\" format:vst3 -version:1", "Mäag", "before:2026-11-25",
                    "type:fx -family:Keys", "ID:test.audio.plugin.32", "ＳＡＮＤ", "vendor:NI date:2026-11-27", ""]
@@ -147,6 +148,10 @@ func performanceCatalog() throws {
     PerformanceProbe.sample("catalog.typing.300") { round in
         model.query = queries[round % queries.count]
         return model.visibleCatalog.count
+    }
+    PerformanceProbe.sample("catalog.index-rebuild.3600", count: 11) { _ in
+        model.inventory.plugins = fixture
+        return model.catalog.count
     }
 }
 
