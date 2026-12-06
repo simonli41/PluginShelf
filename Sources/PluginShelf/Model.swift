@@ -216,9 +216,14 @@ final class Model: ObservableObject {
         self.plan = nil
         let items = plan.items.filter { !locked($0.path) }
         run("正在暂存选中项目") { [layout] in
+            let authorizationProgress = self.batchAuthorizationProgress()
+            let id = self.operationID
             let worker = Task.detached {
-                try Vault(layout).stage(items, finder: finder, progress: { path in
-                    Task { @MainActor in self.busy = "正在核对或移动  " + URL(fileURLWithPath: path).lastPathComponent }
+                try Vault(layout).stage(items, finder: finder, authorizationProgress: authorizationProgress, progress: { path in
+                    Task { @MainActor in
+                        guard self.operationID == id, self.busy != nil else { return }
+                        self.busy = "正在核对或移动  " + URL(fileURLWithPath: path).lastPathComponent
+                    }
                 })
             }
             var batch = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
@@ -233,13 +238,27 @@ final class Model: ObservableObject {
     }
     func finish(_ batch: Batch, ids: Set<UUID>, trash: Bool, finder: Bool) {
         run(trash ? "正在移至废纸篓" : "正在恢复原始路径") { [layout] in
-            let result = try await Task.detached { try Vault(layout).finish(batch.id, entries: ids, trash: trash, finder: finder) }.value
+            let authorizationProgress = self.batchAuthorizationProgress()
+            let worker = Task.detached {
+                try Vault(layout).finish(batch.id, entries: ids, trash: trash, finder: finder, authorizationProgress: authorizationProgress)
+            }
+            let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
             for entry in result.entries where ids.contains(entry.id) && entry.state == .restored {
                 if let destination = entry.organizedPath { self.transferCatalogSettings(from: destination, to: entry.original) }
             }
             self.scanAfterOperation(result)
         }
     }
+    private func batchAuthorizationProgress() -> @Sendable (Int) -> Void {
+        let id = operationID
+        return { count in
+            Task { @MainActor in
+                guard self.operationID == id, self.busy != nil else { return }
+                self.busy = "正在批量授权移动 \(count) 项"
+            }
+        }
+    }
+
     private func scanAfterOperation(_ batch: Batch) {
         let issues = batch.entries.filter { !$0.note.isEmpty }
         if !issues.isEmpty { message = "有 \(issues.count) 项需要核查。\n" + issues.prefix(3).map { $0.original + "\n" + $0.note }.joined(separator: "\n\n") }

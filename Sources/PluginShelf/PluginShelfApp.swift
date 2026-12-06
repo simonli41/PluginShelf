@@ -165,7 +165,7 @@ struct MainView: View {
                 }
                 .padding(.horizontal, 16)
                 .accessibilityElement(children: .combine)
-                if busy.hasPrefix("正在核对或移动") {
+                if busy.hasPrefix("正在核对或移动") || busy.hasPrefix("正在批量授权移动") {
                     Button("停止后续项目") { m.cancelWork() }
                         .buttonStyle(ShelfButtonStyle(.tonal, compact: true)).padding(.horizontal, 10)
                 }
@@ -177,11 +177,11 @@ struct MainView: View {
                 } else {
                     Button("保护与忽略规则", systemImage: "lock.shield") { rules = true }
                         .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
-                    Toggle("Finder 协助移动", isOn: $finder)
+                    Toggle("批量授权移动", isOn: $finder)
                         .toggleStyle(.checkbox).controlSize(.small)
                         .shelfType(.label).foregroundStyle(colors.muted)
                         .padding(.horizontal, 11)
-                        .help("普通移动被拒时，让 Finder 请求系统授权。仅在此次打开期间生效。")
+                        .help("停用或恢复时，遇到权限不足的文件，整批只申请一次管理员授权。")
                 }
             }
             .padding(.horizontal, 9)

@@ -23,7 +23,13 @@ public struct Batch: Codable, Identifiable, Sendable {
 
 public struct Vault: Sendable {
     public let layout: Layout
-    public init(_ layout: Layout) { self.layout = layout }
+    private let authorize: BatchMoveAuthorization.Runner
+    public init(_ layout: Layout) { self.init(layout, authorize: { try BatchMoveAuthorization.move($0) }) }
+
+    init(_ layout: Layout, authorize: @escaping BatchMoveAuthorization.Runner) {
+        self.layout = layout
+        self.authorize = authorize
+    }
     private var fm: FileManager { .default }
     private var batches: URL { layout.store.appendingPathComponent("Batches") }
     private func folder(_ id: UUID) -> URL { batches.appendingPathComponent(id.uuidString) }
@@ -105,36 +111,68 @@ public struct Vault: Sendable {
         }
         guard allowed else { throw ShelfError("超出可操作范围：" + path) }
     }
-    // renamex_np is atomic, refuses collisions and never silently copies across volumes.
-    private func move(_ src: URL, _ dest: URL, finder: Bool) throws {
-        try plainAncestors(src); try plainAncestors(dest)
-        guard renamex_np(src.path, dest.path, UInt32(RENAME_EXCL)) == 0 else {
-            let code = errno
-            if finder && (code == EACCES || code == EPERM) {
-                guard (try Identity.read(src.path)).device == (try Identity.read(dest.deletingLastPathComponent().path)).device,
-                      src.lastPathComponent == dest.lastPathComponent else { throw ShelfError("授权移动仅支持同一卷上的同名项目") }
-                let script = """
-                on run argv
-                    set sourceItem to POSIX file (item 1 of argv) as alias
-                    set targetFolder to POSIX file (item 2 of argv) as alias
-                    tell application "Finder" to move sourceItem to targetFolder without replacing
-                end run
-                """
-                let p = Process(), errors = Pipe()
-                p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-                p.arguments = ["-e", script, src.path, dest.deletingLastPathComponent().path]
-                p.standardError = errors; p.standardOutput = FileHandle.nullDevice
-                try p.run()
-                let data = errors.fileHandleForReading.readDataToEndOfFile()
-                p.waitUntilExit()
-                guard p.terminationStatus == 0 else { throw ShelfError(String(decoding: data, as: UTF8.self)) }
-                return
-            }
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    // An ordinary same-volume rename always gets the first opportunity and never overwrites a file.
+    private func move(_ source: URL, _ destination: URL) throws {
+        try plainAncestors(source)
+        try plainAncestors(destination)
+        guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
     }
+
+    /// False means the original file is still in place, queued for this batch's single authorization.
+    private func moveOrQueue(_ source: URL, to destination: URL, expected: Identity, index: Int,
+                             assisted: Bool, requiresEmptyDirectory: Bool = false,
+                             pending: inout [AssistedMove]) throws -> Bool {
+        do {
+            try move(source, destination)
+            return true
+        } catch let error as POSIXError where assisted && !expected.isLink && (error.code == .EACCES || error.code == .EPERM) {
+            pending.append(try AssistedMove(index: index, from: source, to: destination, expected: expected,
+                                            requiresEmptyDirectory: requiresEmptyDirectory))
+            return false
+        }
+    }
+
+    private func completeAssisted(_ pending: [AssistedMove], batch: inout Batch, restoring: Bool,
+                                  authorizationProgress: (Int) -> Void) throws {
+        guard !pending.isEmpty else { return }
+        let results: BatchMoveAuthorization.Results
+        let batchError: String?
+        do {
+            try Task.checkCancellation()
+            authorizationProgress(pending.count)
+            results = try authorize(pending)
+            batchError = nil
+        } catch {
+            results = [:]
+            batchError = error is CancellationError ? "本次批量移动已取消" : error.localizedDescription
+        }
+        // Reconcile the actual files even when the broker exits after moving only part of the batch.
+        for request in pending {
+            let i = request.index
+            let identity = batch.entries[i].identity
+            let source = URL(fileURLWithPath: request.source.path).appendingPathComponent(request.name)
+            let target = URL(fileURLWithPath: request.destination.path).appendingPathComponent(request.name)
+            let arrived = (try? Identity.read(target.path))?.sameObject(identity) == true
+            let departed: Bool
+            do { departed = try !Identity.read(source.path).sameObject(identity) }
+            catch let error as POSIXError where error.code == .ENOENT { departed = true }
+            catch { departed = false }
+            if arrived && departed {
+                batch.entries[i].state = restoring ? .restored : .stored
+                batch.entries[i].note = ""
+            } else {
+                if !restoring { batch.entries[i].state = .failed }
+                batch.entries[i].note = results[String(i)] ?? batchError ?? "无法核实移动结果，请检查两个位置后重试"
+            }
+            try save(batch)
+        }
+    }
+
     public func stage(_ items: [Candidate], finder: Bool = false,
                       owners: (String) throws -> Set<String> = { try Receipts().ownership(of: $0) },
+                      authorizationProgress: (Int) -> Void = { _ in },
                       progress: (String) -> Void = { _ in }) throws -> Batch {
         guard !items.isEmpty, Set(items.map(\.path)).count == items.count else { throw ShelfError("请选择互不重复的项目") }
         return try lock {
@@ -146,6 +184,7 @@ public struct Vault: Sendable {
             }
             try fm.createDirectory(at: folder(batch.id), withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             try save(batch)
+            var pending: [AssistedMove] = []
             for i in batch.entries.indices {
                 let entry = batch.entries[i], src = URL(fileURLWithPath: entry.original), dest = payload(batch.id, entry)
                 progress(entry.original)
@@ -164,15 +203,17 @@ public struct Vault: Sendable {
                     }
                     try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
                     guard try Identity.read(src.path) == entry.identity else { throw ShelfError("核对期间文件发生变化") }
-                    // A Finder alias to a symlink may resolve its target. Keep links on the native move path.
-                    try move(src, dest, finder: finder && !entry.identity.isLink)
-                    guard try Identity.read(dest.path).sameObject(entry.identity) else { throw ShelfError("移动结果需人工核对") }
-                    batch.entries[i].state = .stored
+                    if try moveOrQueue(src, to: dest, expected: entry.identity, index: i, assisted: finder,
+                                       requiresEmptyDirectory: entry.role == .emptyDirectory, pending: &pending) {
+                        guard try Identity.read(dest.path).sameObject(entry.identity) else { throw ShelfError("移动结果需人工核对") }
+                        batch.entries[i].state = .stored
+                    }
                 } catch {
                     batch.entries[i].state = .failed; batch.entries[i].note = error.localizedDescription
                 }
                 try save(batch)
             }
+            try completeAssisted(pending, batch: &batch, restoring: false, authorizationProgress: authorizationProgress)
             return batch
         }
     }
@@ -194,7 +235,7 @@ public struct Vault: Sendable {
                     let identity = try Organizer.check(layout, from: source, to: destination, owners: owners)
                     guard identity == item.identity else { throw ShelfError("预览后源插件发生变化") }
                     try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try move(source, destination, finder: false)
+                    try move(source, destination)
                     batch.entries[index].state = .organized
                 } catch {
                     batch.entries[index].state = .failed
@@ -226,16 +267,20 @@ public struct Vault: Sendable {
         }
         if let failure { throw failure }
     }
-    public func finish(_ id: UUID, entries: Set<UUID>, trash: Bool, finder: Bool = false) throws -> Batch {
+    public func finish(_ id: UUID, entries: Set<UUID>, trash: Bool, finder: Bool = false,
+                       authorizationProgress: (Int) -> Void = { _ in }) throws -> Batch {
         try lock {
             var batch = try load(id)
+            var pending: [AssistedMove] = []
             for i in batch.entries.indices where entries.contains(batch.entries[i].id) {
                 let state = batch.entries[i].state
                 guard state == .stored || (!trash && state == .organized) else { continue }
                 let item = batch.entries[i], source = payload(id, item)
                 do {
+                    try Task.checkCancellation()
                     try plainAncestors(source)
-                    guard try Identity.read(source.path).sameObject(item.identity) else { throw ShelfError("暂存项目身份已变化") }
+                    let actual = try Identity.read(source.path)
+                    guard actual.sameObject(item.identity) else { throw ShelfError("暂存项目身份已变化") }
                     if trash {
                         var trashURL: NSURL?
                         try fm.trashItem(at: source, resultingItemURL: &trashURL)
@@ -244,13 +289,15 @@ public struct Vault: Sendable {
                     } else {
                         let dest = URL(fileURLWithPath: item.original)
                         try plainAncestors(dest)
-                        try move(source, dest, finder: finder && !item.identity.isLink)
-                        batch.entries[i].state = .restored
+                        if try moveOrQueue(source, to: dest, expected: actual, index: i, assisted: finder, pending: &pending) {
+                            batch.entries[i].state = .restored
+                        }
                     }
                     batch.entries[i].note = ""
                 } catch { batch.entries[i].note = error.localizedDescription }
                 try save(batch)
             }
+            try completeAssisted(pending, batch: &batch, restoring: true, authorizationProgress: authorizationProgress)
             return batch
         }
     }
