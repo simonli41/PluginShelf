@@ -63,11 +63,19 @@ public struct InstallerItem: Identifiable, Sendable {
     public var bytes: Int64? { disk.isRegular ? disk.size : nil }
     public var modified: Date { disk.modified }
     public var needsReview: Bool { reason.needsReview }
-    public var format: String {
-        if kind == .folder { return "文件夹" }
+    public let format: String
+
+    init(name: String, kind: InstallerKind, reason: MatchReason, isRetained: Bool, origin: ArchiveOrigin?, disk: DiskInfo) {
+        self.name = name
+        self.kind = kind
+        self.reason = reason
+        self.isRetained = isRetained
+        self.origin = origin
+        self.disk = disk
         let suffix = (name as NSString).pathExtension
-        if suffix.lowercased() == "7z" { return "7z" }
-        return suffix.isEmpty ? "文件" : suffix.uppercased()
+        if kind == .folder { format = "文件夹" }
+        else if suffix.lowercased() == "7z" { format = "7z" }
+        else { format = suffix.isEmpty ? "文件" : suffix.uppercased() }
     }
 }
 

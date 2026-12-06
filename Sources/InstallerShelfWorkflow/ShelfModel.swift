@@ -105,6 +105,13 @@ public struct ShelfNotice: Identifiable {
     public var issues: [OperationIssue] = []
 }
 
+private struct FileListOrder: Equatable {
+    let page: ShelfPage
+    let scope: ShelfScope
+    let format: ShelfFormat
+    let sort: KeyPathComparator<InstallerFileRow>
+}
+
 @MainActor
 public final class ShelfModel: ObservableObject {
     @Published public var page: ShelfPage = .inbox {
@@ -135,17 +142,28 @@ public final class ShelfModel: ObservableObject {
     @Published public var presentedIssues: ShelfNotice?
     @Published public private(set) var notice: ShelfNotice?
     @Published public private(set) var busy: String?
-    @Published public private(set) var snapshot: ShelfSnapshot?
+    @Published public private(set) var snapshot: ShelfSnapshot? {
+        didSet { invalidateFileList(); rebuildScopeCounts() }
+    }
     @Published public private(set) var loadError: String?
-    @Published private var checks: [String: Check] = [:]
+    @Published private var checks: [String: Check] = [:] {
+        didSet { if orderedFiles?.order.format != .audioPlugins { invalidateFileList() } }
+    }
 
     @Published public private(set) var audioGeneration = 0
-    @Published private var pluginSelection: [String: InstallerItem] = [:]
+    @Published private var pluginSelection: [String: InstallerItem] = [:] {
+        didSet { if orderedFiles?.order.format == .audioPlugins { invalidateFileList() } }
+    }
     @Published public private(set) var activeRecognition: PluginRecognitionReport?
     private var deeplyInspected: Set<URL> = []
-    @Published private var audioResults: [URL: AudioPluginInspection] = [:]
+    @Published private var audioResults: [URL: AudioPluginInspection] = [:] {
+        didSet { if orderedFiles?.order.format == .audioPlugins { invalidateFileList() } }
+    }
     @Published private var audioWork: [URL: Task<AudioPluginInspection, Never>] = [:]
     @Published public var recognitionReport: PluginRecognitionReport?
+    private var orderedFiles: (order: FileListOrder, rows: [InstallerFileRow])?
+    private var filteredFiles: (order: FileListOrder, query: String, rows: [InstallerFileRow])?
+    private var scopeCounts: [ShelfScope: Int] = [:]
     private var recognitionTask: Task<Void, Never>?
     private let audioInspector = AudioPluginInspector()
     @Published private var store: ShelfStore
@@ -219,22 +237,34 @@ public final class ShelfModel: ObservableObject {
         query = ""
         format = .all
         store = next
+        invalidateFileList()
     }
 
     public var visibleItems: [InstallerItem] { visibleRows.map(\.item) }
 
     public var visibleRows: [InstallerFileRow] {
-        let items = page == .archive ? snapshot?.archived : snapshot?.downloads
+        let order = FileListOrder(page: page, scope: scope, format: format, sort: fileSort)
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (items ?? []).filter { item in
-            let included = format == .audioPlugins
-                ? audioResults[itemURL(item, on: page)]?.verdict == .confirmed
-                : (page == .archive || scope.matches(item)) && format.matches(item)
-            return included && (search.isEmpty || item.name.localizedStandardContains(search)
-                                      || item.origin?.originalName.localizedStandardContains(search) == true)
+        if let filteredFiles, filteredFiles.order == order, filteredFiles.query == search { return filteredFiles.rows }
+        let ordered = fileRows(for: order)
+        let visible = search.isEmpty ? ordered : ordered.filter { row in
+            row.item.name.localizedStandardContains(search)
+                || row.item.origin?.originalName.localizedStandardContains(search) == true
+        }
+        filteredFiles = (order, search, visible)
+        return visible
+    }
+
+    private func fileRows(for order: FileListOrder) -> [InstallerFileRow] {
+        if let orderedFiles, orderedFiles.order == order { return orderedFiles.rows }
+        let items = (page == .archive ? snapshot?.archived : snapshot?.downloads) ?? []
+        let usesSize = fileSort.keyPath == \InstallerFileRow.item.bytes
+        let rows = items.filter { item in
+            if format == .audioPlugins { return audioResults[itemURL(item, on: page)]?.verdict == .confirmed }
+            return (page == .archive || scope.matches(item)) && format.matches(item)
         }.map { InstallerFileRow(item: $0, isChecked: page == .inbox && isChecked($0)) }
         .sorted { lhs, rhs in
-            if fileSort.keyPath == \InstallerFileRow.item.bytes, (lhs.item.bytes == nil) != (rhs.item.bytes == nil) {
+            if usesSize, (lhs.item.bytes == nil) != (rhs.item.bytes == nil) {
                 return lhs.item.bytes != nil
             }
             let result = fileSort.compare(lhs, rhs)
@@ -242,10 +272,26 @@ public final class ShelfModel: ObservableObject {
             let names = lhs.item.name.localizedStandardCompare(rhs.item.name)
             return names == .orderedSame ? lhs.id < rhs.id : names == .orderedAscending
         }
+        orderedFiles = (order, rows)
+        return rows
     }
 
     public var checkedItems: [InstallerItem] {
-        page == .inbox ? visibleItems.filter(isChecked) : []
+        page == .inbox ? visibleRows.filter(\.isChecked).map(\.item) : []
+    }
+
+    private func invalidateFileList() {
+        orderedFiles = nil
+        filteredFiles = nil
+    }
+
+    private func rebuildScopeCounts() {
+        var counts: [ShelfScope: Int] = [:]
+        for item in snapshot?.downloads ?? [] {
+            let scope: ShelfScope = item.isRetained ? .kept : item.needsReview ? .review : .ready
+            counts[scope, default: 0] += 1
+        }
+        scopeCounts = counts
     }
 
     public var canArchive: Bool {
@@ -260,7 +306,7 @@ public final class ShelfModel: ObservableObject {
     }
 
     public func count(in scope: ShelfScope) -> Int {
-        snapshot?.downloads.filter(scope.matches).count ?? 0
+        scopeCounts[scope, default: 0]
     }
 
     public func isChecked(_ item: InstallerItem) -> Bool {
@@ -285,7 +331,9 @@ public final class ShelfModel: ObservableObject {
             return
         }
         let checked = !eligible.allSatisfy(isChecked)
-        for item in eligible { setChecked(checked, for: item) }
+        var updated = checks
+        for item in eligible { updated[item.id] = Check(identity: item.identity, value: checked) }
+        checks = updated
     }
 
     public func chooseCategory(_ category: ShelfFormat) {

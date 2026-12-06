@@ -13,7 +13,7 @@ struct InstallerFilesView: View {
     var body: some View {
         let rows = model.visibleRows
         let items = rows.map(\.item)
-        let selected = items.first { $0.id == model.selectedItemID }
+        let selected = rows.first { $0.id == model.selectedItemID }?.item
         GeometryReader { geometry in
             let inspectorWidth = min(270, max(220, geometry.size.width * 0.35))
             let tableWidth = geometry.size.width - (showInspector ? inspectorWidth + ShelfMetrics.gap : 0)
@@ -32,7 +32,7 @@ struct InstallerFilesView: View {
                 .animation(reduceMotion ? nil : ShelfMotion.spatial, value: showInspector)
                 status
                 InstallerFeedback()
-                footer(items)
+                footer(rows)
             }
         }
         .onChange(of: model.searchRequest, initial: true) { _, request in
@@ -282,11 +282,11 @@ struct InstallerFilesView: View {
         }
     }
 
-    private func footer(_ items: [InstallerItem]) -> some View {
-        let checked = model.checkedItems.count
-        let eligible = items.filter { !$0.isRetained }
+    private func footer(_ rows: [InstallerFileRow]) -> some View {
+        let checked = rows.count(where: \.isChecked)
+        let eligible = rows.lazy.map(\.item).filter { !$0.isRetained }
         return HStack(spacing: 8) {
-            Text("\(items.count) 项结果").shelfType(.label).foregroundStyle(colors.muted)
+            Text("\(rows.count) 项结果").shelfType(.label).foregroundStyle(colors.muted)
             if checked > 0 {
                 ShelfBadge(title: "已勾选 \(checked)", fill: colors.roseContainer, ink: colors.onRoseContainer)
             }
@@ -298,7 +298,7 @@ struct InstallerFilesView: View {
                         .lineLimit(1)
                 }
                 if !eligible.isEmpty && (model.scope == .ready || model.format == .audioPlugins) {
-                    Button(checked == eligible.count ? "取消全选" : "全选结果") { model.toggleAll(eligible) }
+                    Button(checked == eligible.count ? "取消全选" : "全选结果") { model.toggleAll(Array(eligible)) }
                         .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
                         .disabled(selectionLocked)
                         .help("只影响当前列表中的勾选项")
