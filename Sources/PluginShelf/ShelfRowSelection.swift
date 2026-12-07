@@ -62,8 +62,7 @@ private struct RowSelectionAnchor: NSViewRepresentable {
         }
 
         func detach() {
-            highlight?.removeFromSuperlayer()
-            highlight = nil
+            removeHighlight()
             row = nil
         }
 

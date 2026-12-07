@@ -104,15 +104,6 @@ enum ShelfMotion {
     static let inspector = Animation.smooth(duration: 0.18, extraBounce: 0)
 }
 
-struct ShelfRowSecondary: ShapeStyle {
-    func resolve(in environment: EnvironmentValues) -> some ShapeStyle {
-        if environment.backgroundProminence == .increased {
-            return AnyShapeStyle(HierarchicalShapeStyle.primary)
-        }
-        return AnyShapeStyle(environment.shelfColors.muted)
-    }
-}
-
 struct ShelfButtonStyle: ButtonStyle {
     enum Emphasis { case filled, tonal, outlined, quiet, destructive }
     let emphasis: Emphasis
