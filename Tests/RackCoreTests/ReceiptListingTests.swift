@@ -2,6 +2,15 @@ import Foundation
 import Testing
 @testable import RackCore
 
+@Test func receiptDiscoverySupportsALibraryAtTheVolumeRoot() async throws {
+    let query = FixtureReceiptQueries()
+    query.reinstallAudio(version: "1.0", payload: "Audio/Plug-Ins/VST3/Root.vst3/Contents/Info.plist")
+    let scanner = Receipts(query: { try query.output($0) })
+    let (rows, warnings) = try await scanner.discover(Layout(system: URL(fileURLWithPath: "/"))) { _, _ in }
+    #expect(rows.first?.plugins == ["/Audio/Plug-Ins/VST3/Root.vst3"])
+    #expect(warnings.isEmpty)
+}
+
 @Test func receiptListingRevalidatesReinstallsRemovalsAndLayouts() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
