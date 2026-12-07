@@ -52,7 +52,8 @@ struct PluginRecognitionSheet: View {
                     .modifier(ShelfCard())
             } else {
                 List(entries) { entry in
-                    HStack(alignment: .top, spacing: 12) {
+                    let checked = entry.canSelect && model.isPluginSelected(entry.item)
+                    HStack(spacing: 12) {
                         if entry.canSelect {
                             Toggle("选择 \(entry.item.name)", isOn: Binding(
                                 get: { model.isPluginSelected(entry.item) },
@@ -64,9 +65,10 @@ struct PluginRecognitionSheet: View {
                             Text(entry.item.name).shelfType(.control).lineLimit(1).truncationMode(.middle).help(entry.url.path)
                             let location = entry.page == .archive ? "已归档" : entry.item.isRetained ? model.folderName + " · 已保留" : model.folderName
                             Text(([location] + entry.inspection.formats).joined(separator: " · "))
-                                .shelfType(.label).foregroundStyle(colors.primary)
+                                .shelfType(.label).foregroundStyle(checked ? colors.onRowSelection : colors.primary)
                             ForEach(entry.inspection.evidence, id: \.self) { reason in
-                                Text(reason).shelfType(.supporting).foregroundStyle(colors.muted)
+                                Text(reason).shelfType(.supporting)
+                                    .foregroundStyle(colors.rowInk(selected: checked, secondary: true))
                                     .lineLimit(2).truncationMode(.middle).help(reason).textSelection(.enabled)
                             }
                         }
@@ -78,7 +80,10 @@ struct PluginRecognitionSheet: View {
                         }
                         .buttonStyle(ShelfButtonStyle(.quiet, compact: true, iconOnly: true))
                         .accessibilityLabel("在 Finder 中显示 \(entry.item.name)").help("在 Finder 中显示")
-                    }.padding(.vertical, 5)
+                    }
+                    .padding(.vertical, 5)
+                    .foregroundStyle(colors.rowInk(selected: checked))
+                    .shelfCheckBackground(checked, colors: colors)
                 }
                 .shelfList()
             }

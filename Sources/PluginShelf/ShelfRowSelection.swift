@@ -9,7 +9,7 @@ struct ShelfRowSelection: ViewModifier {
         content
             .foregroundStyle(colors.rowInk(selected: selected))
             .background {
-                RowSelectionAnchor(fill: NSColor(colors.rowSelection).cgColor)
+                RowSelectionAnchor(fill: selected ? NSColor(colors.rowSelection).cgColor : nil)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -17,7 +17,7 @@ struct ShelfRowSelection: ViewModifier {
 }
 
 private struct RowSelectionAnchor: NSViewRepresentable {
-    let fill: CGColor
+    let fill: CGColor?
 
     func makeNSView(context: Context) -> Anchor { Anchor() }
 
@@ -25,124 +25,95 @@ private struct RowSelectionAnchor: NSViewRepresentable {
         view.apply(fill)
     }
 
+    static func dismantleNSView(_ view: Anchor, coordinator: ()) {
+        view.detach()
+    }
+
     final class Anchor: NSView {
         private var fill: CGColor?
-        private weak var attachedRow: NSTableRowView?
+        private weak var row: NSTableRowView?
+        private var highlight: CALayer?
 
-        func apply(_ fill: CGColor) {
-            if self.fill == fill, attachedRow != nil { return }
+        func apply(_ fill: CGColor?) {
+            let changed = self.fill != fill
             self.fill = fill
-            attachToTable()
+            if changed || fill != nil || row == nil { attach() }
         }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            attachToTable()
+        override func viewWillMove(toSuperview newSuperview: NSView?) {
+            detach()
+            super.viewWillMove(toSuperview: newSuperview)
         }
 
         override func viewDidMoveToSuperview() {
             super.viewDidMoveToSuperview()
-            attachToTable()
+            attach()
         }
 
-        func attachToTable() {
-            attachedRow = nil
-            guard window != nil, let fill else { return }
-            // A cell anchor can only style the table that contains that cell.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil { detach() }
+            else { attach() }
+        }
+
+        override func layout() {
+            super.layout()
+            if row == nil || fill != nil { attach() }
+        }
+
+        func detach() {
+            highlight?.removeFromSuperlayer()
+            highlight = nil
+            row = nil
+        }
+
+        private func attach() {
             var ancestor = superview
             while let view = ancestor, !(view is NSTableRowView) { ancestor = view.superview }
-            guard let row = ancestor as? NSTableRowView,
-                  let table = row.enclosingScrollView?.documentView as? NSTableView else { return }
-
-            attachedRow = row
-            TableSelectionDrawing.attach(to: table, fill: fill)
-        }
-    }
-}
-
-@MainActor
-private final class TableSelectionDrawing: NSObject {
-    private static var associationKey: UInt8 = 0
-    private weak var table: NSTableView?
-    private var fill: CGColor
-    private var updatePending = false
-    private var backdrops: [ObjectIdentifier: SelectionBackdropLayer] = [:]
-
-    static func attach(to table: NSTableView, fill: CGColor) {
-        let drawing: TableSelectionDrawing
-        if let existing = objc_getAssociatedObject(table, &associationKey) as? TableSelectionDrawing {
-            drawing = existing
-            drawing.fill = fill
-        } else {
-            drawing = TableSelectionDrawing(table: table, fill: fill)
-            objc_setAssociatedObject(table, &associationKey, drawing, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        }
-        drawing.scheduleUpdate()
-    }
-
-    private init(table: NSTableView, fill: CGColor) {
-        self.table = table
-        self.fill = fill
-        super.init()
-
-        let notifications = NotificationCenter.default
-        notifications.addObserver(self, selector: #selector(tableDidChange),
-                                  name: NSTableView.selectionDidChangeNotification, object: table)
-        if let clip = table.enclosingScrollView?.contentView {
-            clip.postsBoundsChangedNotifications = true
-            notifications.addObserver(self, selector: #selector(tableDidChange),
-                                      name: NSView.boundsDidChangeNotification, object: clip)
-        }
-    }
-
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
-
-    @objc private func tableDidChange(_ notification: Notification) {
-        scheduleUpdate()
-    }
-
-    private func scheduleUpdate() {
-        guard !updatePending else { return }
-        updatePending = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            updatePending = false
-            updateSelection()
-        }
-    }
-
-    private func updateSelection() {
-        guard let table, table.window != nil else { return }
-        if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
-
-        let range = table.rows(in: table.visibleRect)
-        let visible = range.location == NSNotFound ? [] : IndexSet(integersIn: range.location..<(range.location + range.length))
-        let selected = table.selectedRowIndexes.intersection(visible)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-
-        var updated: [ObjectIdentifier: SelectionBackdropLayer] = [:]
-        for index in selected {
-            guard let row = table.rowView(atRow: index, makeIfNecessary: false) else { continue }
-            let identifier = ObjectIdentifier(row)
-            let layer = backdrops.removeValue(forKey: identifier) ?? SelectionBackdropLayer()
-            if layer.superlayer == nil {
-                row.wantsLayer = true
-                row.layer?.insertSublayer(layer, at: 0)
-                layer.cornerRadius = 7
-                layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+            guard window != nil, let containingRow = ancestor as? NSTableRowView else {
+                detach()
+                return
             }
-            let frame = row.bounds.insetBy(dx: 8, dy: 1)
-            if layer.frame != frame { layer.frame = frame }
-            if layer.backgroundColor != fill { layer.backgroundColor = fill }
-            updated[identifier] = layer
+            if row !== containingRow {
+                detach()
+                guard let table = containingRow.enclosingScrollView?.documentView as? NSTableView else { return }
+                if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+                row = containingRow
+            }
+            let frame = containingRow.bounds.insetBy(dx: 8, dy: 1)
+            guard let fill, !frame.isEmpty else { removeHighlight(); return }
+            if let highlight, highlight.superlayer === containingRow.layer,
+               highlight.frame == frame, highlight.backgroundColor == fill { return }
+
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            let backdrop = highlight ?? CALayer()
+            if backdrop.superlayer !== containingRow.layer || containingRow.layer == nil {
+                containingRow.wantsLayer = true
+                containingRow.layer?.insertSublayer(backdrop, at: 0)
+                backdrop.cornerRadius = 7
+                backdrop.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+                highlight = backdrop
+            }
+            if backdrop.frame != frame { backdrop.frame = frame }
+            if backdrop.backgroundColor != fill { backdrop.backgroundColor = fill }
         }
-        for layer in backdrops.values { layer.removeFromSuperlayer() }
-        backdrops = updated
+
+        private func removeHighlight() {
+            highlight?.removeFromSuperlayer()
+            highlight = nil
+        }
     }
 }
 
-private final class SelectionBackdropLayer: CALayer {}
+extension View {
+    /// Checkable rows already have their own selection control.
+    func shelfCheckBackground(_ checked: Bool, colors: ShelfColors) -> some View {
+        listRowBackground(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(checked ? colors.rowSelection : .clear)
+                .padding(.horizontal, 8).padding(.vertical, 1)
+        )
+    }
+}

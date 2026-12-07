@@ -131,6 +131,7 @@ struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable wher
         private var rowIndices: [String: Int] = [:]
         private var applying = false
         private var imageCache: [String: NSImage] = [:]
+        private var columnIDs: [String] = []
         private var columnPositions: [String: Int] = [:]
         private var columnWidths: [String: CGFloat] = [:]
 
@@ -144,7 +145,8 @@ struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable wher
             applying = true
             defer { applying = false }
             if rowsChanged {
-                rowIndices = Dictionary(next.rows.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+                rowIndices = Dictionary(next.rows.enumerated().lazy.map { ($0.element.id, $0.offset) },
+                                        uniquingKeysWith: { first, _ in first })
             }
             if colorsChanged { table.gridColor = NSColor(next.colors.divider).withAlphaComponent(0.58) }
             table.isEnabled = next.enabled
@@ -163,11 +165,11 @@ struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable wher
         }
 
         private func updateColumns(_ table: NSTableView) -> Bool {
-            let existing = table.tableColumns.map { $0.identifier.rawValue }
             let proposed = source.columns.map(\.id)
-            let rebuilt = Set(existing) != Set(proposed)
+            let rebuilt = columnIDs != proposed
             if rebuilt {
                 for column in table.tableColumns { table.removeTableColumn(column) }
+                columnIDs = proposed
                 columnPositions = Dictionary(uniqueKeysWithValues: source.columns.enumerated().map { ($0.element.id, $0.offset) })
                 columnWidths = Dictionary(uniqueKeysWithValues: source.columns.map { ($0.id, $0.width) })
                 for column in source.columns {
@@ -303,8 +305,9 @@ private final class TextCell: NSTableCellView {
     func configure(_ content: ShelfTableCellContent, icon: NSImage?, colors: ShelfColors) {
         self.colors = colors
         secondary = content.secondary
-        value.stringValue = content.title
-        value.font = content.style.font
+        if value.stringValue != content.title { value.stringValue = content.title }
+        let font = content.style.font
+        if value.font != font { value.font = font }
         if let subtitle = content.subtitle {
             let label = caption ?? addCaption()
             label.stringValue = subtitle
@@ -366,11 +369,24 @@ private final class TextCell: NSTableCellView {
         }
         let start = padding + gap
         let width = max(0, bounds.width - start - padding)
+        let titleHeight = value.intrinsicContentSize.height
         if let caption, !caption.isHidden {
-            value.frame = NSRect(x: start, y: bounds.height / 2 - 1, width: width, height: 17)
-            caption.frame = NSRect(x: start, y: max(0, bounds.height / 2 - 14), width: width, height: 14)
+            let gap: CGFloat = 1
+            let captionHeight = caption.intrinsicContentSize.height
+            position(value, x: start, width: width, height: titleHeight,
+                     center: bounds.midY + (captionHeight + gap) / 2)
+            position(caption, x: start, width: width, height: captionHeight,
+                     center: bounds.midY - (titleHeight + gap) / 2)
         } else {
-            value.frame = NSRect(x: start, y: (bounds.height - 18) / 2, width: width, height: 18)
+            position(value, x: start, width: width, height: titleHeight, center: bounds.midY)
         }
+    }
+
+    private func position(_ label: NSTextField, x: CGFloat, width: CGFloat, height: CGFloat, center: CGFloat) {
+        let inkCenter = (label.font?.capHeight ?? 0) / 2
+        let top = center - inkCenter + label.firstBaselineOffsetFromTop
+        let scale = window?.backingScaleFactor ?? 1
+        let y = ((top - height) * scale).rounded() / scale
+        label.frame = NSRect(x: x, y: y, width: width, height: height)
     }
 }

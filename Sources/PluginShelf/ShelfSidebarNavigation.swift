@@ -20,6 +20,7 @@ struct ShelfSidebarNavigation: View {
             .padding(.top, 2)
         }
         .accessibilityLabel("侧栏导航")
+        .focusEffectDisabled()
     }
 
     private func group(_ title: String, _ destinations: [Page]) -> some View {
@@ -52,6 +53,15 @@ struct ShelfSidebarNavigation: View {
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 35, alignment: .leading)
             .background(isCurrent ? colors.sidebarSelection : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .leading) {
+                if focused == page && !isCurrent {
+                    Capsule().fill(colors.primary)
+                        .frame(width: 2, height: 13)
+                        .padding(.leading, 4)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

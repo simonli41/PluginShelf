@@ -64,15 +64,16 @@ final class Model {
     var filters: Set<String> = []
     var ignored = Set<String>()
     var inventoryReady = false
-    @ObservationIgnored private let receiptReader = Receipts()
+    @ObservationIgnored private let receiptReader: Receipts
     @ObservationIgnored private var receiptTask: Task<Void, Never>?
     @ObservationIgnored private var receiptScanID: UUID?
     @ObservationIgnored private var detailsTask: Task<Void, Never>?
     @ObservationIgnored private var operationID = UUID()
     @ObservationIgnored private var activeTask: Task<Void, Never>?
     let defaults: UserDefaults
-    init(layout: RackCore.Layout = Layout(), defaults: UserDefaults = .standard) {
+    init(layout: RackCore.Layout = Layout(), defaults: UserDefaults = .standard, receiptReader: Receipts = Receipts()) {
         self.layout = layout; self.defaults = defaults
+        self.receiptReader = receiptReader
         hostRoots = defaults.stringArray(forKey: "hostScanFolders") ?? []
         filters = Set(defaults.stringArray(forKey: "protectedPaths") ?? [])
         ignored = Set(defaults.stringArray(forKey: "ignoredReceipts") ?? [])
@@ -188,8 +189,9 @@ final class Model {
         detailsTask?.cancel(); details = PackageDetails(); packageSelection = []
         guard let receipt = receipts.first(where: { $0.id == id }) else { return }
         let layout = self.layout
+        let reader = receiptReader
         detailsTask = Task {
-            let worker = Task.detached { try Receipts().details(receipt, layout: layout) }
+            let worker = Task.detached { try reader.details(receipt, layout: layout) }
             do {
                 let detail = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 try Task.checkCancellation()

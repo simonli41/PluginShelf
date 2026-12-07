@@ -59,7 +59,7 @@ struct ReceiptView: View {
             } else {
                 List(receipts, selection: $m.selectedPackage) { receipt in
                     let selected = m.selectedPackage == receipt.id
-                    HStack(alignment: .top, spacing: 8) {
+                    HStack(spacing: 8) {
                         ShelfSymbol(name: "shippingbox", fill: colors.secondaryContainer,
                                     ink: colors.onSecondaryContainer, size: 28)
                         VStack(alignment: .leading, spacing: 4) {
@@ -90,6 +90,7 @@ struct ReceiptView: View {
                         .shelfType(.body).foregroundStyle(colors.muted)
                 }
                 List(m.details.candidates) { candidate in
+                    let checked = m.packageSelection.contains(candidate.path)
                     Toggle(isOn: Binding(
                         get: { m.packageSelection.contains(candidate.path) },
                         set: { value in
@@ -100,10 +101,14 @@ struct ReceiptView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(candidate.role.rawValue + " · " + URL(fileURLWithPath: candidate.path).lastPathComponent)
                                 .shelfType(.body, weight: .medium)
-                            Text(m.displayPath(candidate.path)).shelfType(.supporting).foregroundStyle(ShelfRowSecondary())
+                            Text(m.displayPath(candidate.path)).shelfType(.supporting)
+                                .foregroundStyle(colors.rowInk(selected: checked, secondary: true))
                                 .lineLimit(2).truncationMode(.middle).help(candidate.path)
                         }
-                    }.toggleStyle(.checkbox).disabled(m.locked(candidate.path)).padding(.vertical, 4)
+                    }
+                    .toggleStyle(.checkbox).disabled(m.locked(candidate.path)).padding(.vertical, 4)
+                    .foregroundStyle(colors.rowInk(selected: checked))
+                    .shelfCheckBackground(checked, colors: colors)
                 }
                 .shelfList()
                 HStack {
@@ -230,7 +235,7 @@ struct HistoryView: View {
         let tone = status(entry.state)
         let selected = ids.contains(entry.id)
         let secondary = colors.rowInk(selected: selected, secondary: true)
-        return HStack(alignment: .top, spacing: 11) {
+        return HStack(spacing: 11) {
             ShelfSymbol(name: tone.symbol, fill: tone.fill, ink: tone.ink)
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
@@ -274,6 +279,7 @@ struct SnapshotView: View {
     @Environment(Model.self) private var m
     @Environment(\.shelfColors) private var colors
     @State private var replace = false
+    @State private var selectedPath: String?
 
     var body: some View {
         let changes = m.differences
@@ -300,14 +306,17 @@ struct SnapshotView: View {
                 ShelfEmptyState(title: "相对基准没有变化", symbol: "equal.circle")
                     .modifier(ShelfCard())
             } else {
-                List(changes) { change in
+                List(changes, selection: $selectedPath) { change in
                     changeRow(change)
+                        .modifier(ShelfRowSelection(selected: selectedPath == change.id))
+                        .tag(change.id)
                 }.shelfList()
             }
         }
         .confirmationDialog("用当前扫描覆盖旧基准？", isPresented: $replace) {
             Button("更新基准") { m.record() }
         }
+        .onChange(of: m.baseline?.date) { selectedPath = nil }
     }
 
     private func changeRow(_ change: Snapshot.Change) -> some View {
@@ -320,14 +329,17 @@ struct SnapshotView: View {
         case .modified(let from, let to):
             appearance = ("变更", "arrow.left.arrow.right", colors.primaryContainer, colors.onPrimaryContainer, "\(from) → \(to)")
         }
-        return HStack(alignment: .top, spacing: 11) {
+        let selected = selectedPath == change.id
+        return HStack(spacing: 11) {
             ShelfSymbol(name: appearance.icon, fill: appearance.fill, ink: appearance.ink)
             VStack(alignment: .leading, spacing: 4) {
                 Text(URL(fileURLWithPath: change.path).lastPathComponent).shelfType(.body, weight: .medium)
-                Text(m.displayPath(change.path)).shelfType(.supporting).foregroundStyle(colors.muted)
+                Text(m.displayPath(change.path)).shelfType(.supporting)
+                    .foregroundStyle(colors.rowInk(selected: selected, secondary: true))
                     .help(change.path).textSelection(.enabled)
                 if let version = appearance.version {
-                    Text(version).shelfType(.label).foregroundStyle(colors.muted).monospacedDigit()
+                    Text(version).shelfType(.label)
+                        .foregroundStyle(colors.rowInk(selected: selected, secondary: true)).monospacedDigit()
                 }
             }
             Spacer()

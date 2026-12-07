@@ -63,13 +63,25 @@ func sidebarBackgroundTracksAllDestinationsAndProgrammaticNavigation() async thr
                 && abs(pixel.blueComponent - srgb.blueComponent) < 0.06
         }
         var highlights: [Page] = []
+        var focusBlue = 0
         for destination in pages {
             let matching = labels.first { $0.topCandidates(1).first?.string.hasSuffix(destination.rawValue) == true }
             let label = try #require(matching, "侧栏标签 \(destination.rawValue)")
             let y = Int((1 - label.boundingBox.midY) * Double(bitmap.pixelsHigh))
             if isSelected(y: y) { highlights.append(destination) }
+            let xScale = Double(bitmap.pixelsWide) / host.bounds.width
+            let half = Int(8 * Double(bitmap.pixelsHigh) / host.bounds.height)
+            for px in Int(3 * xScale)..<Int(14 * xScale) {
+                for py in (y - half)..<(y + half) {
+                    guard let p = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { continue }
+                    if p.blueComponent - p.redComponent > 0.25 && p.blueComponent - p.greenComponent > 0.13 {
+                        focusBlue += 1
+                    }
+                }
+            }
         }
         #expect(highlights == [page], "页面 \(page.rawValue)，高亮 \(highlights.map(\.rawValue))")
+        #expect(focusBlue == 0, "侧栏出现 \(focusBlue) 个蓝色焦点边框像素")
         if let snapshotName, let directory = ProcessInfo.processInfo.environment["PLUGIN_SHELF_PREVIEW_DIRECTORY"] {
             let url = URL(fileURLWithPath: directory).appendingPathComponent(snapshotName)
             if let data = bitmap.representation(using: .png, properties: [:]) { try data.write(to: url) }

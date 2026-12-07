@@ -29,6 +29,26 @@ private enum PerformanceProbe {
         let row = samples.map(String.init).joined(separator: ",")
         print("SHELF_PERF\t\(metric)\t\(checksum)\t\(row)")
     }
+
+    @MainActor
+    static func sampleWindow(_ metric: String, in window: NSWindow, operation: (Int) -> Void) async throws {
+        let host = try #require(window.contentView)
+        var values: [UInt64] = [], largestLateTick: UInt64 = 0
+        for index in 0..<19 {
+            let start = DispatchTime.now().uptimeNanoseconds
+            operation(index)
+            // Turn over the main queue before asking AppKit to lay out and draw.
+            await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            let elapsed = DispatchTime.now().uptimeNanoseconds - start
+            if index >= 3 { values.append(elapsed) }
+            try await Task.sleep(for: .milliseconds(35))
+            largestLateTick = max(largestLateTick, DispatchTime.now().uptimeNanoseconds - start - elapsed)
+        }
+        emit(metric, values, checksum: values.count)
+        print("SHELF_PERF_NOTE\t\(metric)\tmaxScheduled35msPauseNs=\(largestLateTick)")
+    }
 }
 
 private final class PerformanceFixture {
@@ -277,35 +297,56 @@ func performanceWindow() async throws {
     defer { window.close() }
     try await Task.sleep(for: .milliseconds(650))
 
-    // Let the next main-queue turn process SwiftUI invalidations, then force AppKit layout and display.
-    func sample(_ metric: String, operation: (Int) -> Void) async throws {
-        var values: [UInt64] = [], largestLateTick: UInt64 = 0
-        for index in 0..<19 {
-            let start = DispatchTime.now().uptimeNanoseconds
-            operation(index)
-            await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
-            host.layoutSubtreeIfNeeded()
-            window.displayIfNeeded()
-            let elapsed = DispatchTime.now().uptimeNanoseconds - start
-            if index >= 3 { values.append(elapsed) }
-            try await Task.sleep(for: .milliseconds(35))
-            largestLateTick = max(largestLateTick, DispatchTime.now().uptimeNanoseconds - start - elapsed)
-        }
-        PerformanceProbe.emit(metric, values, checksum: values.count)
-        print("SHELF_PERF_NOTE\t\(metric)\tmaxScheduled35msPauseNs=\(largestLateTick)")
-    }
     await Task.yield()
     let rows = model.visibleCatalog
-    try await sample("window.selection.3600") { step in model.selected = [rows[(step * 5) % rows.count].id] }
-    try await sample("window.typing.3600") { step in model.query = ["R", "Re", "Rev", "Reverb", ""][step % 5] }
+    try await PerformanceProbe.sampleWindow("window.selection.3600", in: window) { step in model.selected = [rows[(step * 5) % rows.count].id] }
+    try await PerformanceProbe.sampleWindow("window.typing.3600", in: window) { step in model.query = ["R", "Re", "Rev", "Reverb", ""][step % 5] }
     model.query = ""
     try await Task.sleep(for: .milliseconds(300))
-    func locate(_ view: NSView) -> NSTableView? {
-        if let table = view as? NSTableView, table.numberOfRows > 100 { return table }
-        return view.subviews.lazy.compactMap(locate).first
-    }
-    let table = try #require(locate(host))
-    try await sample("window.scroll.3600") { step in table.scrollRowToVisible((step * 51) % table.numberOfRows) }
+    let table = try #require(largeTable(in: host))
+    try await PerformanceProbe.sampleWindow("window.scroll.3600", in: window) { step in table.scrollRowToVisible((step * 51) % table.numberOfRows) }
     try #require(table.numberOfRows == 3_600)
-    try await sample("window.receipt-progress.3600") { step in model.receiptProgress = "fixture \(step)" }
+    try await PerformanceProbe.sampleWindow("window.receipt-progress.3600", in: window) { step in model.receiptProgress = "fixture \(step)" }
+}
+
+@MainActor @Test(.enabled(if: PerformanceProbe.enabled && PerformanceProbe.includeWindow))
+func performanceWindowInstallers() async throws {
+    _ = NSApplication.shared
+    let f = try PerformanceFixture()
+    try FileManager.default.createDirectory(at: f.downloads, withIntermediateDirectories: true)
+    for i in 0..<1_500 {
+        try Data("probe".utf8).write(to: f.downloads.appendingPathComponent("Kit \(i).dmg"))
+    }
+    let installers = ShelfModel(store: f.store)
+    try #require(await installers.readSnapshot())
+    let model = Model(layout: f.layout, defaults: f.defaults)
+    model.inventoryReady = true
+    model.receiptReady = true
+    model.page = .installers
+    let host = NSHostingView(rootView: MainView().environment(model).environmentObject(installers)
+        .defaultAppStorage(f.defaults).environment(\.locale, Locale(identifier: "zh_CN")))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 720),
+                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.makeKeyAndOrderFront(nil)
+    defer { window.close() }
+    try await Task.sleep(for: .milliseconds(600))
+    let table = try #require(largeTable(in: host))
+    let rows = installers.visibleRows
+    try #require(table.numberOfRows == 1_500 && rows.count == 1_500)
+    try await PerformanceProbe.sampleWindow("window.installers-selection.1500", in: window) { step in
+        installers.selectedItemID = rows[step % 8].id
+    }
+    try await PerformanceProbe.sampleWindow("window.installers-scroll.1500", in: window) { step in
+        table.scrollRowToVisible((step * 47) % table.numberOfRows)
+    }
+    try #require(installers.selectedItemID == rows[18 % 8].id && table.numberOfRows == 1_500)
+}
+
+@MainActor
+private func largeTable(in view: NSView) -> NSTableView? {
+    if let table = view as? NSTableView, table.numberOfRows > 100 { return table }
+    return view.subviews.lazy.compactMap(largeTable).first
 }
