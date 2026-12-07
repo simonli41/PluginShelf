@@ -43,9 +43,9 @@ func sidebarBackgroundTracksAllDestinationsAndProgrammaticNavigation() async thr
         return bitmap
     }
 
-    func verify(_ page: Page, dark: Bool, snapshotName: String? = nil) throws {
+    func verify(_ page: Page, dark: Bool, snapshotName: String? = nil) async throws {
         try #require(model.page == page)
-        let bitmap = try capture()
+        var bitmap = try capture()
         let image = try #require(bitmap.cgImage)
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
@@ -62,15 +62,26 @@ func sidebarBackgroundTracksAllDestinationsAndProgrammaticNavigation() async thr
                 && abs(pixel.greenComponent - srgb.greenComponent) < 0.06
                 && abs(pixel.blueComponent - srgb.blueComponent) < 0.06
         }
-        var highlights: [Page] = []
-        var focusBlue = 0
+        var rows: [(page: Page, y: Int)] = []
         for destination in pages {
             let matching = labels.first { $0.topCandidates(1).first?.string.hasSuffix(destination.rawValue) == true }
             let label = try #require(matching, "侧栏标签 \(destination.rawValue)")
             let y = Int((1 - label.boundingBox.midY) * Double(bitmap.pixelsHigh))
-            if isSelected(y: y) { highlights.append(destination) }
-            let xScale = Double(bitmap.pixelsWide) / host.bounds.width
-            let half = Int(8 * Double(bitmap.pixelsHigh) / host.bounds.height)
+            rows.append((destination, y))
+        }
+        func selectedPages() -> [Page] { rows.filter { isSelected(y: $0.y) }.map(\.page) }
+        let deadline = ContinuousClock.now + .milliseconds(220)
+        while selectedPages() != [page] && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            bitmap = try capture()
+        }
+        let highlights = selectedPages()
+        #expect(highlights == [page], "页面 \(page.rawValue)，高亮 \(highlights.map(\.rawValue))")
+
+        var focusBlue = 0
+        let xScale = Double(bitmap.pixelsWide) / host.bounds.width
+        let half = Int(8 * Double(bitmap.pixelsHigh) / host.bounds.height)
+        for (_, y) in rows {
             for px in Int(3 * xScale)..<Int(14 * xScale) {
                 for py in (y - half)..<(y + half) {
                     guard let p = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { continue }
@@ -80,7 +91,6 @@ func sidebarBackgroundTracksAllDestinationsAndProgrammaticNavigation() async thr
                 }
             }
         }
-        #expect(highlights == [page], "页面 \(page.rawValue)，高亮 \(highlights.map(\.rawValue))")
         #expect(focusBlue == 0, "侧栏出现 \(focusBlue) 个蓝色焦点边框像素")
         if let snapshotName, let directory = ProcessInfo.processInfo.environment["PLUGIN_SHELF_PREVIEW_DIRECTORY"] {
             let url = URL(fileURLWithPath: directory).appendingPathComponent(snapshotName)
@@ -88,15 +98,15 @@ func sidebarBackgroundTracksAllDestinationsAndProgrammaticNavigation() async thr
         }
     }
 
-    try verify(.library, dark: true)
+    try await verify(.library, dark: true)
     model.page = .receipts
     try await Task.sleep(for: .milliseconds(260))
-    try verify(.receipts, dark: true, snapshotName: "sidebar-receipts-dark.png")
+    try await verify(.receipts, dark: true, snapshotName: "sidebar-receipts-dark.png")
 
     for page in [Page.installers, .vault, .snapshots, .library, .receipts] {
         try pressFixtureButton(page.rawValue, in: window, leading: 174)
         try await Task.sleep(for: .milliseconds(250))
-        try verify(page, dark: true)
+        try await verify(page, dark: true)
     }
 
     let down = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -104,14 +114,14 @@ func sidebarBackgroundTracksAllDestinationsAndProgrammaticNavigation() async thr
                                            charactersIgnoringModifiers: "\u{f701}", isARepeat: false, keyCode: 125))
     window.sendEvent(down)
     try await Task.sleep(for: .milliseconds(240))
-    try verify(.installers, dark: true)
+    try await verify(.installers, dark: true)
     model.page = .receipts
     window.appearance = NSAppearance(named: .aqua)
     try await Task.sleep(for: .milliseconds(250))
-    try verify(.receipts, dark: false, snapshotName: "sidebar-receipts-light.png")
+    try await verify(.receipts, dark: false, snapshotName: "sidebar-receipts-light.png")
     model.focusLibrarySearch()
     try await Task.sleep(for: .milliseconds(250))
-    try verify(.library, dark: false)
+    try await verify(.library, dark: false)
 
     for page in [Page.installers, .snapshots, .receipts, .vault, .library, .installers] {
         model.page = page
@@ -119,5 +129,5 @@ func sidebarBackgroundTracksAllDestinationsAndProgrammaticNavigation() async thr
         #expect(model.page == page)
     }
     try await Task.sleep(for: .milliseconds(270))
-    try verify(.installers, dark: false)
+    try await verify(.installers, dark: false)
 }
