@@ -1,0 +1,103 @@
+import AppKit
+import InstallerShelfCore
+import InstallerShelfWorkflow
+import SwiftUI
+import Testing
+import Vision
+@testable import PluginShelf
+@testable import RackCore
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["PLUGIN_SHELF_NATIVE_UI"] == "1"))
+func sidebarBackgroundTracksAllDestinationsAndProgrammaticNavigation() async throws {
+    _ = NSApplication.shared
+    let files = FileManager.default
+    let fixture = files.temporaryDirectory.appendingPathComponent("PluginShelf-sidebar-" + UUID().uuidString)
+    try files.createDirectory(at: fixture, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: fixture) }
+    let suite = "test.PluginShelf.sidebar." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let model = Model(layout: Layout(user: fixture.appendingPathComponent("UserLibrary"),
+                                     system: fixture.appendingPathComponent("SystemLibrary"),
+                                     store: fixture.appendingPathComponent("State")), defaults: defaults)
+    model.inventoryReady = true
+    model.receiptReady = true
+    let installers = ShelfModel(store: ShelfStore(locations: ShelfLocations(downloads: fixture,
+                                                                           stateDirectory: fixture.appendingPathComponent("Installers"))))
+    let host = NSHostingView(rootView: MainView().environment(model).environmentObject(installers)
+        .defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_CN")))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 680),
+                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.makeKeyAndOrderFront(nil)
+    defer { window.close() }
+    try await Task.sleep(for: .milliseconds(350))
+
+    let pages: [Page] = [.library, .receipts, .installers, .vault, .snapshots]
+    func capture() throws -> NSBitmapImageRep {
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        return bitmap
+    }
+
+    func verify(_ page: Page, dark: Bool, snapshotName: String? = nil) throws {
+        try #require(model.page == page)
+        let bitmap = try capture()
+        let image = try #require(bitmap.cgImage)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["zh-Hans", "en-US"]
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        let labels = (request.results ?? []).filter { $0.boundingBox.midX * host.bounds.width < 174 }
+        let expected = NSColor(ShelfColors(dark: dark, contrast: false, showBorders: false).sidebarSelection)
+        let srgb = try #require(expected.usingColorSpace(.sRGB))
+        let x = Int(145 / host.bounds.width * Double(bitmap.pixelsWide))
+        func isSelected(y: Int) -> Bool {
+            guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+            return abs(pixel.redComponent - srgb.redComponent) < 0.06
+                && abs(pixel.greenComponent - srgb.greenComponent) < 0.06
+                && abs(pixel.blueComponent - srgb.blueComponent) < 0.06
+        }
+        var highlights: [Page] = []
+        for destination in pages {
+            let matching = labels.first { $0.topCandidates(1).first?.string.hasSuffix(destination.rawValue) == true }
+            let label = try #require(matching, "侧栏标签 \(destination.rawValue)")
+            let y = Int((1 - label.boundingBox.midY) * Double(bitmap.pixelsHigh))
+            if isSelected(y: y) { highlights.append(destination) }
+        }
+        #expect(highlights == [page], "页面 \(page.rawValue)，高亮 \(highlights.map(\.rawValue))")
+        if let snapshotName, let directory = ProcessInfo.processInfo.environment["PLUGIN_SHELF_PREVIEW_DIRECTORY"] {
+            let url = URL(fileURLWithPath: directory).appendingPathComponent(snapshotName)
+            if let data = bitmap.representation(using: .png, properties: [:]) { try data.write(to: url) }
+        }
+    }
+
+    try verify(.library, dark: true)
+    model.page = .receipts
+    try await Task.sleep(for: .milliseconds(260))
+    try verify(.receipts, dark: true, snapshotName: "sidebar-receipts-dark.png")
+
+    for page in [Page.installers, .vault, .snapshots, .library, .receipts] {
+        try pressFixtureButton(page.rawValue, in: window, leading: 174)
+        try await Task.sleep(for: .milliseconds(250))
+        try verify(page, dark: true)
+    }
+
+    let down = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                           windowNumber: window.windowNumber, context: nil, characters: "\u{f701}",
+                                           charactersIgnoringModifiers: "\u{f701}", isARepeat: false, keyCode: 125))
+    window.sendEvent(down)
+    try await Task.sleep(for: .milliseconds(240))
+    try verify(.installers, dark: true)
+    model.page = .receipts
+    window.appearance = NSAppearance(named: .aqua)
+    try await Task.sleep(for: .milliseconds(250))
+    try verify(.receipts, dark: false, snapshotName: "sidebar-receipts-light.png")
+    model.focusLibrarySearch()
+    try await Task.sleep(for: .milliseconds(250))
+    try verify(.library, dark: false)
+}

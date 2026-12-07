@@ -30,6 +30,8 @@ for arch in "${architectures[@]}"; do
     bins+=("$bin_dir/PluginShelf")
 done
 lipo -create "${bins[@]}" -output "$bundle/Contents/MacOS/PluginShelf"
+# Ship the release executable without debugger symbols or its local symbol table.
+xcrun strip -x -S "$bundle/Contents/MacOS/PluginShelf"
 cp Resources/Info.plist "$bundle/Contents/Info.plist"
 cp Resources/InstallerShelf-LICENSE.txt "$bundle/Contents/Resources/InstallerShelf-LICENSE.txt"
 cp Resources/PluginShelf.icns "$bundle/Contents/Resources/PluginShelf.icns"

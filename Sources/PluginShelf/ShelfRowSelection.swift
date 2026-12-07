@@ -4,14 +4,12 @@ import SwiftUI
 struct ShelfRowSelection: ViewModifier {
     @Environment(\.shelfColors) private var colors
     let selected: Bool
-    var sidebar = false
 
     func body(content: Content) -> some View {
-        let ink = sidebar ? (selected ? colors.onSidebarSelection : colors.muted) : colors.rowInk(selected: selected)
         content
-            .foregroundStyle(ink)
+            .foregroundStyle(colors.rowInk(selected: selected))
             .background {
-                RowSelectionAnchor(fill: NSColor(sidebar ? colors.sidebarSelection : colors.rowSelection).cgColor)
+                RowSelectionAnchor(fill: NSColor(colors.rowSelection).cgColor)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }

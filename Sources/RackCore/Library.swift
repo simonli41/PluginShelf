@@ -213,18 +213,26 @@ public struct Snapshot: Codable, Sendable {
     }
 
     public func changeEntries(from old: Snapshot) -> [Change] {
-        let before = Dictionary(uniqueKeysWithValues: old.plugins.map { ($0.path, $0) })
-        let after = Dictionary(uniqueKeysWithValues: plugins.map { ($0.path, $0) })
-        return Set(before.keys).union(after.keys).sorted().compactMap { path in
-            switch (before[path], after[path]) {
-            case (nil, .some): return Change(path: path, kind: .added)
-            case (.some, nil): return Change(path: path, kind: .removed)
-            case let (a?, b?) where a.name != b.name || a.format != b.format || a.scope != b.scope ||
-                a.version != b.version || a.bundleID != b.bundleID || a.modified != b.modified || a.link != b.link:
-                return Change(path: path, kind: .modified(from: a.version, to: b.version))
-            default: return nil
+        var remaining: [String: Int] = [:]
+        remaining.reserveCapacity(old.plugins.count)
+        for index in old.plugins.indices { remaining[old.plugins[index].path] = index }
+        var visited = Set<String>()
+        visited.reserveCapacity(plugins.count)
+        var changes: [Change] = []
+        for current in plugins.reversed() where visited.insert(current.path).inserted {
+            guard let index = remaining.removeValue(forKey: current.path) else {
+                changes.append(Change(path: current.path, kind: .added))
+                continue
+            }
+            let prior = old.plugins[index]
+            if prior.name != current.name || prior.format != current.format || prior.scope != current.scope ||
+                prior.version != current.version || prior.bundleID != current.bundleID ||
+                prior.modified != current.modified || prior.link != current.link {
+                changes.append(Change(path: current.path, kind: .modified(from: prior.version, to: current.version)))
             }
         }
+        changes.append(contentsOf: remaining.keys.map { Change(path: $0, kind: .removed) })
+        return changes.sorted { $0.path < $1.path }
     }
 }
 

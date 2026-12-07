@@ -105,7 +105,7 @@ public struct CatalogOverride: Hashable, Codable, Sendable {
     public var isEmpty: Bool { vendor == nil && kind == nil && family == nil }
 }
 
-public struct CatalogItem: Identifiable, Sendable {
+public struct CatalogItem: Identifiable, Equatable, Sendable {
     public let plugin: Plugin
     public let vendor: String
     public let vendorSource: VendorSource?

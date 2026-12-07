@@ -1,7 +1,7 @@
 import RackCore
 import SwiftUI
 
-struct ShelfColors {
+struct ShelfColors: Equatable {
     let dark: Bool
     let contrast: Bool
     let showBorders: Bool

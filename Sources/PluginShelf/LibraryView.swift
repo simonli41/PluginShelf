@@ -18,9 +18,9 @@ struct LibraryView: View {
     var body: some View {
         let catalog = m.catalogIndex
         let rows = m.visibleCatalog
-        let families = catalog.families
-        let tokens = filterTokens(families: families)
-        let selected = rows.filter { m.selected.contains($0.id) }
+        let tokens = filterTokens(in: catalog)
+        let ids = m.selected
+        let selected = ids.isEmpty ? [] : rows.filter { ids.contains($0.id) }
         GeometryReader { geometry in
             let width = geometry.size.width
             let inspectorWidth = min(272, max(202, width * 0.30))
@@ -29,10 +29,10 @@ struct LibraryView: View {
                 commandBar(catalog, stacked: width < 700)
                 if !tokens.isEmpty { activeFilters(tokens) }
                 HStack(spacing: ShelfMetrics.gap) {
-                    catalogTable(rows, families: families, compact: tableWidth < 716)
+                    catalogTable(rows, catalog: catalog, compact: tableWidth < 716)
                         .frame(minWidth: 0, maxWidth: .infinity)
                     if showInspector {
-                        inspector(selected, families: families)
+                        inspector(selected, catalog: catalog)
                             .frame(width: inspectorWidth)
                             .transition(.opacity)
                     }
@@ -50,7 +50,7 @@ struct LibraryView: View {
         }
         .sheet(item: $editItem) { item in ClassificationSheet(item: item).environment(m) }
         .sheet(item: $familyItem) { item in
-            FamilySheet(item: item, rows: families[item.familyKey] ?? []).environment(m)
+            FamilySheet(item: item, rows: catalog.membersOfFamily(item.familyKey)).environment(m)
         }
         .sheet(isPresented: $saveSearch) {
             NameEntrySheet(title: "保存当前检索", field: "名称") { m.saveSearch($0) }
@@ -181,7 +181,7 @@ struct LibraryView: View {
         let clear: () -> Void
     }
 
-    private func filterTokens(families: [String: [CatalogItem]]) -> [FilterToken] {
+    private func filterTokens(in catalog: CatalogIndex) -> [FilterToken] {
         var tokens: [FilterToken] = []
         if let vendor = m.catalogFilter.vendor { tokens.append(.init(id: "vendor", title: vendor) { m.catalogFilter.vendor = nil }) }
         if let kind = m.catalogFilter.kind { tokens.append(.init(id: "kind", title: kind.rawValue) { m.catalogFilter.kind = nil }) }
@@ -195,7 +195,7 @@ struct LibraryView: View {
         if m.catalogFilter.familiesOnly {
             tokens.append(.init(id: "family-count", title: "多条目系列") { m.catalogFilter.familiesOnly = false })
         }
-        if let key = m.focusedFamily, let item = families[key]?.first {
+        if let key = m.focusedFamily, let item = catalog.firstInFamily(key) {
             tokens.append(.init(id: "family", title: item.family) { m.focusedFamily = nil })
         }
         return tokens
@@ -218,53 +218,44 @@ struct LibraryView: View {
         }.scrollIndicators(.hidden)
     }
 
-    private func catalogTable(_ rows: [CatalogItem], families: [String: [CatalogItem]], compact: Bool) -> some View {
+    private func catalogTable(_ rows: [CatalogItem], catalog: CatalogIndex, compact: Bool) -> some View {
         @Bindable var m = m
-        return Table(rows, selection: $m.selected, sortOrder: $m.catalogSort.tableSortOrder) {
-            TableColumn(Text("插件").shelfType(.label), sortUsing: CatalogOrder.name.comparator) { item in
+        let columns: [ShelfTableColumn<CatalogItem>] = [
+            ShelfTableColumn(id: "name", title: "插件", minWidth: 124, width: compact ? 145 : 212,
+                             sort: CatalogOrder.name.comparator) { item in
                 let kind = colors.kind(item.kind)
-                let selected = m.selected.contains(item.id)
                 let symbol = m.locked(item.id) ? "lock.fill" : item.favorite ? "star.fill" : item.plugin.link ? "link" : kind.symbol
-                HStack(spacing: 9) {
-                    ShelfSymbol(name: symbol, fill: kind.fill, ink: kind.ink, size: 26)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.plugin.name).shelfType(.body, weight: .medium).lineLimit(1)
-                        if let variant = item.variant, (families[item.familyKey]?.count ?? 0) > 1 {
-                            Text(variant).shelfType(.supporting)
-                                .foregroundStyle(colors.rowInk(selected: selected, secondary: true)).lineLimit(1)
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
-                .help(item.plugin.name)
-                .modifier(ShelfRowSelection(selected: selected))
-            }.width(min: 124, ideal: compact ? 145 : 212)
-            TableColumn(Text("厂商").shelfType(.label), sortUsing: CatalogOrder.vendor.comparator) { item in
-                Text(item.vendor).shelfType(.body).lineLimit(1)
-                    .help([item.vendor, item.vendorSource?.label].compactMap { $0 }.joined(separator: " · "))
-                    .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id), secondary: true))
-            }.width(min: 65, ideal: compact ? 82 : 112)
-            TableColumn(Text("类型").shelfType(.label), sortUsing: CatalogOrder.type.comparator) { item in
-                Text(item.kind.rawValue).shelfType(.label).lineLimit(1).help(item.kind.rawValue)
-                    .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id)))
-            }.width(min: 52, ideal: compact ? 54 : 64)
-            TableColumn(Text("格式").shelfType(.label), sortUsing: CatalogOrder.format.comparator) { item in
-                Text(item.plugin.format.rawValue).shelfType(.data, weight: .medium)
-                    .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id), secondary: true))
-            }.width(compact ? 59 : 66)
-            TableColumn(Text("版本").shelfType(.label), sortUsing: CatalogOrder.version.comparator) { item in
-                Text(item.plugin.version).shelfType(.label).monospacedDigit().lineLimit(1).help(item.plugin.version)
-                    .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id)))
-            }.width(min: 55, ideal: compact ? 59 : 69)
-            TableColumn(Text("日期").shelfType(.label), sortUsing: CatalogOrder.newest.comparator) { item in
-                Text(item.date?.formatted(date: .numeric, time: .omitted) ?? "—")
-                    .shelfType(.label).monospacedDigit().help(item.dateSource)
-                    .foregroundStyle(colors.rowInk(selected: m.selected.contains(item.id), secondary: true))
-            }.width(min: 74, ideal: 83)
+                let variant = catalog.familyCount(item.familyKey) > 1 ? item.variant : nil
+                return ShelfTableCellContent(title: item.plugin.name, subtitle: variant, tooltip: item.plugin.name,
+                                             style: .name, icon: ShelfTableIcon(name: symbol, fill: kind.fill, ink: kind.ink))
+            },
+            ShelfTableColumn(id: "vendor", title: "厂商", minWidth: 65, width: compact ? 82 : 112,
+                             sort: CatalogOrder.vendor.comparator) { item in
+                ShelfTableCellContent(title: item.vendor, tooltip: [item.vendor, item.vendorSource?.label].compactMap { $0 }
+                    .joined(separator: " · "), style: .body, secondary: true)
+            },
+            ShelfTableColumn(id: "kind", title: "类型", minWidth: 52, width: compact ? 54 : 64,
+                             sort: CatalogOrder.type.comparator) { item in
+                ShelfTableCellContent(title: item.kind.rawValue, tooltip: item.kind.rawValue)
+            },
+            ShelfTableColumn(id: "format", title: "格式", minWidth: 53, width: compact ? 59 : 66,
+                             sort: CatalogOrder.format.comparator) { item in
+                ShelfTableCellContent(title: item.plugin.format.rawValue, secondary: true)
+            },
+            ShelfTableColumn(id: "version", title: "版本", minWidth: 55, width: compact ? 59 : 69,
+                             sort: CatalogOrder.version.comparator) { item in
+                ShelfTableCellContent(title: item.plugin.version, tooltip: item.plugin.version, style: .numeric)
+            },
+            ShelfTableColumn(id: "date", title: "日期", minWidth: 74, width: 83,
+                             sort: CatalogOrder.newest.comparator) { item in
+                ShelfTableCellContent(title: item.date?.formatted(date: .numeric, time: .omitted) ?? "—",
+                                      tooltip: item.dateSource, style: .numeric, secondary: true)
+            }
+        ]
+        return ShelfNativeTable(rows: rows, selection: $m.selected, sort: $m.catalogSort, columns: columns,
+                                colors: colors, protectedPaths: m.filters, menuItems: catalogActions) { ids in
+            m.reveal(Array(ids))
         }
-        .tableStyle(.inset)
-        .alternatingRowBackgrounds(.disabled)
-        .scrollContentBackground(.hidden)
         .overlay {
             if rows.isEmpty {
                 if !m.inventoryReady {
@@ -284,23 +275,26 @@ struct LibraryView: View {
             }
         }
         .modifier(ShelfCard())
-        .contextMenu(forSelectionType: String.self) { ids in
-            if !ids.isEmpty {
-                Button("在 Finder 中显示") { m.reveal(Array(ids)) }
-                Button(ids.isSubset(of: m.favorites) ? "取消收藏" : "加入收藏") { m.toggleFavorites(ids) }
-                Button("复制路径") { copyPaths(ids) }
-                if ids.count == 1, let item = rows.first(where: { ids.contains($0.id) }) {
-                    Button("编辑分类…") { editItem = item }
-                    Button("查看产品系列…") { familyItem = item }
-                }
-                if ids.count > 1 {
-                    Button("归到同一产品系列…") { configureGroup(ids) }
-                }
-                Divider()
-                Button("保护所选路径") { m.protect(Array(ids), add: true) }
-                Button("取消保护") { m.protect(Array(ids), add: false) }
-            }
-        } primaryAction: { ids in m.reveal(Array(ids)) }
+    }
+
+    private func catalogActions(_ ids: Set<String>, item: CatalogItem?) -> [ShelfTableAction] {
+        guard !ids.isEmpty else { return [] }
+        var actions: [ShelfTableAction] = [
+            .item("在 Finder 中显示") { m.reveal(Array(ids)) },
+            .item(ids.isSubset(of: m.favorites) ? "取消收藏" : "加入收藏") { m.toggleFavorites(ids) },
+            .item("复制路径") { copyPaths(ids) }
+        ]
+        if ids.count == 1, let item {
+            actions.append(.item("编辑分类…") { editItem = item })
+            actions.append(.item("查看产品系列…") { familyItem = item })
+        }
+        if ids.count > 1 { actions.append(.item("归到同一产品系列…") { configureGroup(ids) }) }
+        actions += [
+            .separator,
+            .item("保护所选路径") { m.protect(Array(ids), add: true) },
+            .item("取消保护") { m.protect(Array(ids), add: false) }
+        ]
+        return actions
     }
 
     private func footer(_ rows: [CatalogItem], selected: [CatalogItem]) -> some View {
@@ -344,8 +338,8 @@ struct LibraryView: View {
         }.fixedSize()
     }
 
-    private func inspector(_ selected: [CatalogItem], families: [String: [CatalogItem]]) -> some View {
-        LibraryInspector(selected: selected, familyCount: selected.first.map { families[$0.familyKey]?.count ?? 1 } ?? 0,
+    private func inspector(_ selected: [CatalogItem], catalog: CatalogIndex) -> some View {
+        LibraryInspector(selected: selected, familyCount: selected.first.map { catalog.familyCount($0.familyKey) } ?? 0,
                          edit: { editItem = $0 }, family: { familyItem = $0 },
                          group: configureGroup, copy: copyPaths)
             .environment(m)

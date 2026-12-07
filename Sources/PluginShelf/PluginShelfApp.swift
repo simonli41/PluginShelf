@@ -160,8 +160,7 @@ struct MainView: View {
             .padding(.horizontal, 17)
             .padding(.top, 18)
 
-            if #available(macOS 26, *) { destinations }
-            else { destinations.scrollContentBackground(.hidden) }
+            ShelfSidebarNavigation(selected: m.page) { m.page = $0 }
 
             if let busy = m.page == .installers ? installers.busy : m.busy {
                 HStack(alignment: .top, spacing: 7) {
@@ -192,27 +191,6 @@ struct MainView: View {
             .padding(.horizontal, 9)
             .padding(.bottom, 14)
         }
-    }
-
-    private var destinations: some View {
-        @Bindable var m = m
-        return List(selection: $m.page) {
-            Section("资源库") {
-                ForEach([Page.library, .receipts, .installers], id: \.self, content: destination)
-            }
-            Section("维护") {
-                ForEach([Page.vault, .snapshots], id: \.self, content: destination)
-            }
-        }
-        .listStyle(.sidebar)
-    }
-
-    private func destination(_ page: Page) -> some View {
-        Label(page.rawValue, systemImage: page.symbol)
-            .shelfType(.control, weight: .medium)
-            .padding(.vertical, 6)
-            .modifier(ShelfRowSelection(selected: m.page == page, sidebar: true))
-            .tag(page)
     }
 
     private var subtitle: String {

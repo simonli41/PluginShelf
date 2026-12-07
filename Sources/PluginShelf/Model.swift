@@ -64,7 +64,9 @@ final class Model {
     var filters: Set<String> = []
     var ignored = Set<String>()
     var inventoryReady = false
+    @ObservationIgnored private let receiptReader = Receipts()
     @ObservationIgnored private var receiptTask: Task<Void, Never>?
+    @ObservationIgnored private var receiptScanID: UUID?
     @ObservationIgnored private var detailsTask: Task<Void, Never>?
     @ObservationIgnored private var operationID = UUID()
     @ObservationIgnored private var activeTask: Task<Void, Never>?
@@ -99,7 +101,10 @@ final class Model {
         if panel.runModal() == .OK { protect(panel.urls.map(\.path), add: true) }
     }
     var visible: [Plugin] { visibleCatalog.map(\.plugin) }
-    var chosen: [Plugin] { visible.filter { selected.contains($0.path) } }
+    var chosen: [Plugin] {
+        let ids = selected
+        return visibleCatalog.lazy.filter { ids.contains($0.id) }.map(\.plugin)
+    }
     var differences: [Snapshot.Change] { baseline.map { Snapshot(inventory.plugins).changeEntries(from: $0) } ?? [] }
     func displayPath(_ path: String) -> String {
         let userLibrary = layout.libraries[0].path
@@ -122,7 +127,7 @@ final class Model {
     }
     func refresh() {
         guard busy == nil else { return }
-        receiptTask?.cancel(); receiptTask = nil; scanningReceipts = false
+        receiptTask?.cancel(); receiptTask = nil; receiptScanID = nil; scanningReceipts = false
         detailsTask?.cancel(); selectedPackage = nil; details = PackageDetails(); packageSelection = []
         receipts = []; receiptReady = false; receiptWarnings = []
         run("正在扫描插件目录") { [layout] in
@@ -151,11 +156,18 @@ final class Model {
     func loadReceipts() {
         guard !receiptReady && !scanningReceipts else { return }
         scanningReceipts = true; receiptProgress = "准备读取安装收据"
+        let scanID = UUID()
+        receiptScanID = scanID
         let layout = self.layout
+        let reader = receiptReader
         receiptTask = Task {
             let worker = Task.detached {
-                try Receipts().discover(layout) { done, total in
-                    Task { @MainActor in self.receiptProgress = "已检查 \(done) / \(total) 张收据" }
+                try await reader.discover(layout) { done, total in
+                    Task { @MainActor in
+                        if self.receiptScanID == scanID && self.scanningReceipts {
+                            self.receiptProgress = "已检查 \(done) / \(total) 张收据"
+                        }
+                    }
                 }
             }
             do {
@@ -167,7 +179,7 @@ final class Model {
                     guard let date = row.date else { continue }
                     for path in row.plugins { dates[path] = max(dates[path] ?? date, date) }
                 }
-                receiptDates = dates
+                if dates != receiptDates { receiptDates = dates }
             } catch { if Task.isCancelled { return }; message = error.localizedDescription }
             scanningReceipts = false
         }
@@ -177,8 +189,9 @@ final class Model {
         guard let receipt = receipts.first(where: { $0.id == id }) else { return }
         let layout = self.layout
         detailsTask = Task {
+            let worker = Task.detached { try Receipts().details(receipt, layout: layout) }
             do {
-                let detail = try await Task.detached { try Receipts().details(receipt, layout: layout) }.value
+                let detail = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
                 details = detail; packageSelection = Set(detail.candidates.filter { $0.role == .plugin && !locked($0.path) }.map(\.id))
             } catch { if !Task.isCancelled { message = error.localizedDescription } }

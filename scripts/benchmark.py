@@ -14,7 +14,8 @@ import sys
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parent.parent
-PROBES = {"catalog": "Catalog", "installers": "Installers", "disk": "Disk", "recognition": "Recognition", "ui": "Window"}
+PROBES = {"catalog": "Catalog", "installers": "Installers", "disk": "Disk", "recognition": "Recognition",
+          "snapshots": "SnapshotComparison", "ui": "Window"}
 LINE = re.compile(r"^SHELF_PERF\t([a-z0-9.-]+)\t(\d+)\t([\d,]+)$")
 
 
@@ -61,7 +62,8 @@ def collect(options):
                     notes.append(line.strip())
             if process.wait():
                 raise SystemExit(f"Benchmark failed. See {log.name}")
-    expected = {"catalog": "catalog.", "installers": "installers.", "disk": "disk.", "recognition": "recognition.", "ui": "window."}
+    expected = {"catalog": "catalog.", "installers": "installers.", "disk": "disk.", "recognition": "recognition.",
+                "snapshots": "snapshots.", "ui": "window."}
     for name in filters:
         if not any(metric.startswith(expected[name]) for metric in rows):
             raise SystemExit(f"Missing measurements for {name}")

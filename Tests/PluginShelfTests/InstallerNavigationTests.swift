@@ -70,11 +70,19 @@ func installerNavigationAndActionsInSameWindow() async throws {
     _ = try await clickHeader("格式")
     #expect(plugins.catalogOrder == .format && plugins.selected == ["/Button 2"])
     #expect(!catalogTable.sortDescriptors.isEmpty)
-    let tables = views(host).compactMap { $0 as? NSTableView }
-    let sidebar = try #require(tables.first { $0.numberOfRows == 7 })
-    let libraryRow = sidebar.selectedRow
-    try #require(libraryRow >= 0)
-    sidebar.selectRowIndexes(IndexSet(integer: libraryRow + 2), byExtendingSelection: false)
+    let firstCell = catalogTable.rect(ofRow: 0)
+    let point = catalogTable.convert(NSPoint(x: firstCell.minX + 20, y: firstCell.midY), to: nil)
+    let rightClick = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+                                                     timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                     eventNumber: 0, clickCount: 1, pressure: 1))
+    let contextMenu = try #require(catalogTable.menu(for: rightClick))
+    let favorite = try #require(contextMenu.item(withTitle: "加入收藏"))
+    let action = try #require(favorite.action)
+    #expect(NSApp.sendAction(action, to: favorite.target, from: favorite))
+    #expect(plugins.favorites == ["/Button 2"])
+    catalogTable.selectRowIndexes(IndexSet(integersIn: 0..<2), byExtendingSelection: false)
+    #expect(plugins.selected == ["/Button 2", "/Button 10"])
+    try pressFixtureButton("安装包", in: window, leading: 174)
     try await Task.sleep(for: .milliseconds(450))
     #expect(plugins.page == .installers)
     let extra = try #require(installers.snapshot?.downloads.first { $0.name == larger.lastPathComponent })
@@ -169,14 +177,14 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try press(suffix: "恢复默认")
     try await Task.sleep(for: .milliseconds(350))
     #expect(installers.isDefaultFolder && installers.snapshot?.downloads.contains { $0.name == file.lastPathComponent } == true)
-    sidebar.selectRowIndexes(IndexSet(integer: libraryRow), byExtendingSelection: false)
+    try pressFixtureButton("插件库", in: window, leading: 174)
     try await Task.sleep(for: .milliseconds(250))
     #expect(plugins.page == .library && host.window === window)
 }
 
 // Dispatch the native click only to this test window.
 @MainActor
-func pressFixtureButton(_ suffix: String, in clickWindow: NSWindow) throws {
+func pressFixtureButton(_ suffix: String, in clickWindow: NSWindow, leading: CGFloat? = nil) throws {
     let host = try #require(clickWindow.contentView)
     host.layoutSubtreeIfNeeded()
     let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
@@ -187,7 +195,10 @@ func pressFixtureButton(_ suffix: String, in clickWindow: NSWindow) throws {
     request.recognitionLanguages = ["zh-Hans", "en-US"]
     request.usesLanguageCorrection = false
     try VNImageRequestHandler(cgImage: image).perform([request])
-    let labels = (request.results ?? []).compactMap { $0.topCandidates(1).first }
+    let labels = (request.results ?? []).filter { observation in
+        if let leading { return observation.boundingBox.midX * host.bounds.width < leading }
+        return true
+    }.compactMap { $0.topCandidates(1).first }
     func normalized(_ label: String) -> String {
         label.filter { !$0.isWhitespace && !".…⋯•·".contains($0) }
     }

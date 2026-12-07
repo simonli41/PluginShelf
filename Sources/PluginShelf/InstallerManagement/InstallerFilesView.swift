@@ -12,8 +12,9 @@ struct InstallerFilesView: View {
 
     var body: some View {
         let rows = model.visibleRows
-        let items = rows.map(\.item)
-        let selected = rows.first { $0.id == model.selectedItemID }?.item
+        let ids = rows.map(\.id)
+        let selectedID = model.selectedItemID
+        let selected = rows.first { $0.id == selectedID }?.item
         GeometryReader { geometry in
             let inspectorWidth = min(272, max(202, geometry.size.width * 0.30))
             let tableWidth = geometry.size.width - (showInspector ? inspectorWidth + ShelfMetrics.gap : 0)
@@ -41,7 +42,7 @@ struct InstallerFilesView: View {
                 model.searchRequest = nil
             }
         }
-        .onChange(of: items.map(\.id), initial: true) { _, ids in
+        .onChange(of: ids, initial: true) { _, ids in
             if model.selectedItemID.map(ids.contains) != true { model.selectedItemID = ids.first }
         }
     }

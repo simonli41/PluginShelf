@@ -156,6 +156,20 @@ func performanceCatalog() throws {
 }
 
 @Test(.enabled(if: PerformanceProbe.enabled))
+func performanceSnapshotComparison() throws {
+    let older = PerformanceFixture.plugins(12_000)
+    let recent = Array(older.dropFirst(120)) + PerformanceFixture.plugins(120).map { plugin in
+        Plugin(path: "/New" + plugin.path, name: plugin.name, format: plugin.format, scope: plugin.scope,
+               version: plugin.version, bundleID: plugin.bundleID, modified: plugin.modified, link: false)
+    }
+    let baseline = Snapshot(older)
+    let current = Snapshot(recent)
+    let expected = try #require(current.changeEntries(from: baseline).first)
+    #expect(expected.path < "/Performance")
+    PerformanceProbe.sample("snapshots.compare.12000") { _ in current.changeEntries(from: baseline).count }
+}
+
+@Test(.enabled(if: PerformanceProbe.enabled))
 func performanceDisk() throws {
     let f = try PerformanceFixture()
     let paths = try f.createPlugins(720)

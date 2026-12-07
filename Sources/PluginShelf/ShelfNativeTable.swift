@@ -1,0 +1,376 @@
+import AppKit
+import SwiftUI
+
+struct ShelfTableColumn<Row> {
+    let id: String
+    let title: String
+    let minWidth: CGFloat
+    let width: CGFloat
+    let sort: KeyPathComparator<Row>
+    let content: (Row) -> ShelfTableCellContent
+}
+
+struct ShelfTableCellContent {
+    var title: String
+    var subtitle: String?
+    var tooltip: String?
+    var style: ShelfTableCellStyle = .label
+    var secondary = false
+    var icon: ShelfTableIcon?
+}
+
+enum ShelfTableCellStyle {
+    case name, body, label, numeric
+
+    var font: NSFont {
+        switch self {
+        case .name: return Self.nameFont
+        case .body: return Self.bodyFont
+        case .label: return Self.labelFont
+        case .numeric: return Self.numericFont
+        }
+    }
+
+    static let subtitleFont = preferred(.regular, size: 12)
+    private static let nameFont = preferred(.medium, size: 14)
+    private static let bodyFont = preferred(.regular, size: 14)
+    private static let labelFont = preferred(.medium, size: 12)
+    private static let numericFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+
+    private static func preferred(_ weight: ShelfTypeface.Weight, size: CGFloat) -> NSFont {
+        if let name = ShelfTypeface.postScriptName(for: weight), let font = NSFont(name: name, size: size) { return font }
+        return NSFont.systemFont(ofSize: size, weight: weight == .medium ? .medium : .regular)
+    }
+}
+
+struct ShelfTableIcon {
+    let name: String
+    let fill: Color
+    let ink: Color
+}
+
+enum ShelfTableAction {
+    case item(String, () -> Void)
+    case separator
+}
+
+struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable where Row.ID == String {
+    @Environment(\.isEnabled) private var enabled
+    let rows: [Row]
+    @Binding var selection: Set<String>
+    @Binding var sort: KeyPathComparator<Row>
+    let columns: [ShelfTableColumn<Row>]
+    let colors: ShelfColors
+    let protectedPaths: Set<String>
+    let menuItems: (Set<String>, Row?) -> [ShelfTableAction]
+    let open: (Set<String>) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+
+        let table = MouseTable()
+        table.setAccessibilityLabel("插件库")
+        table.style = .inset
+        table.backgroundColor = .clear
+        table.usesAlternatingRowBackgroundColors = false
+        table.gridStyleMask = .solidHorizontalGridLineMask
+        table.columnAutoresizingStyle = .noColumnAutoresizing
+        table.rowHeight = 33
+        table.intercellSpacing = NSSize(width: 5, height: 1)
+        table.allowsMultipleSelection = true
+        table.allowsEmptySelection = true
+        table.headerView = NSTableHeaderView()
+        table.delegate = context.coordinator
+        table.dataSource = context.coordinator
+        table.target = context.coordinator
+        table.doubleAction = #selector(Coordinator.openRows)
+        table.contextItems = { [weak coordinator = context.coordinator, weak table] row in
+            guard let table else { return nil }
+            return coordinator?.menu(for: row, table: table)
+        }
+        scroll.documentView = table
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let table = scroll.documentView as? MouseTable else { return }
+        context.coordinator.update(self, in: table)
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        guard let table = scroll.documentView as? MouseTable else { return }
+        table.contextItems = nil
+        table.target = nil
+        table.delegate = nil
+        table.dataSource = nil
+    }
+
+    final class MouseTable: NSTableView {
+        var contextItems: ((Int) -> NSMenu?)?
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            guard isEnabled else { return nil }
+            let location = convert(event.locationInWindow, from: nil)
+            let index = row(at: location)
+            guard index >= 0 else { return nil }
+            if !selectedRowIndexes.contains(index) {
+                selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            }
+            return contextItems?(index)
+        }
+    }
+
+    final class Coordinator: NSObject, NSTableViewDelegate, NSTableViewDataSource {
+        private var source: ShelfNativeTable
+        private var rowIndices: [String: Int] = [:]
+        private var applying = false
+        private var imageCache: [String: NSImage] = [:]
+        private var columnPositions: [String: Int] = [:]
+        private var columnWidths: [String: CGFloat] = [:]
+
+        init(_ source: ShelfNativeTable) { self.source = source }
+
+        func update(_ next: ShelfNativeTable, in table: NSTableView) {
+            let rowsChanged = source.rows != next.rows || rowIndices.isEmpty && !next.rows.isEmpty
+            let colorsChanged = source.colors != next.colors || table.tableColumns.isEmpty
+            let protectsChanged = source.protectedPaths != next.protectedPaths
+            source = next
+            applying = true
+            defer { applying = false }
+            if rowsChanged {
+                rowIndices = Dictionary(next.rows.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+            }
+            if colorsChanged { table.gridColor = NSColor(next.colors.divider).withAlphaComponent(0.58) }
+            table.isEnabled = next.enabled
+            let columnsChanged = updateColumns(table)
+            if rowsChanged || colorsChanged || protectsChanged || columnsChanged { table.reloadData() }
+
+            let current = IndexSet(next.selection.compactMap { rowIndices[$0] })
+            if table.selectedRowIndexes != current { table.selectRowIndexes(current, byExtendingSelection: false) }
+
+            if let column = next.columns.first(where: { $0.sort.keyPath == next.sort.keyPath }) {
+                let descriptor = NSSortDescriptor(key: column.id, ascending: next.sort.order == .forward)
+                if table.sortDescriptors != [descriptor] { table.sortDescriptors = [descriptor] }
+            } else if !table.sortDescriptors.isEmpty {
+                table.sortDescriptors = []
+            }
+        }
+
+        private func updateColumns(_ table: NSTableView) -> Bool {
+            let existing = table.tableColumns.map { $0.identifier.rawValue }
+            let proposed = source.columns.map(\.id)
+            let rebuilt = Set(existing) != Set(proposed)
+            if rebuilt {
+                for column in table.tableColumns { table.removeTableColumn(column) }
+                columnPositions = Dictionary(uniqueKeysWithValues: source.columns.enumerated().map { ($0.element.id, $0.offset) })
+                columnWidths = Dictionary(uniqueKeysWithValues: source.columns.map { ($0.id, $0.width) })
+                for column in source.columns {
+                    let native = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.id))
+                    native.title = column.title
+                    native.minWidth = column.minWidth
+                    native.width = column.width
+                    native.sortDescriptorPrototype = NSSortDescriptor(key: column.id, ascending: column.sort.order == .forward)
+                    table.addTableColumn(native)
+                }
+            } else {
+                for native in table.tableColumns {
+                    guard let index = columnPositions[native.identifier.rawValue] else { continue }
+                    let width = source.columns[index].width
+                    if columnWidths[native.identifier.rawValue] != width {
+                        native.width = width
+                        columnWidths[native.identifier.rawValue] = width
+                    }
+                }
+            }
+            return rebuilt
+        }
+
+        func numberOfRows(in tableView: NSTableView) -> Int { source.rows.count }
+
+        func tableView(_ table: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let id = NSUserInterfaceItemIdentifier("ShelfSelection")
+            let view = (table.makeView(withIdentifier: id, owner: nil) as? HighlightRow) ?? HighlightRow()
+            view.identifier = id
+            view.fill = NSColor(source.colors.rowSelection)
+            return view
+        }
+
+        func tableView(_ table: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+            guard source.rows.indices.contains(row), let column, let index = columnPositions[column.identifier.rawValue] else { return nil }
+            let style = source.columns[index].content(source.rows[row])
+            let cell = (table.makeView(withIdentifier: column.identifier, owner: nil) as? TextCell) ?? TextCell()
+            cell.identifier = column.identifier
+            let icon = style.icon.flatMap { symbol -> NSImage? in
+                if let cached = imageCache[symbol.name] { return cached }
+                let image = NSImage(systemSymbolName: symbol.name, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+                imageCache[symbol.name] = image
+                return image
+            }
+            cell.configure(style, icon: icon, colors: source.colors)
+            return cell
+        }
+
+        func tableView(_ table: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+            guard !applying, let descriptor = table.sortDescriptors.first, let key = descriptor.key,
+                  let index = columnPositions[key] else { return }
+            var comparator = source.columns[index].sort
+            comparator.order = descriptor.ascending ? .forward : .reverse
+            if source.sort != comparator { source.sort = comparator }
+        }
+
+        func tableViewSelectionDidChange(_ note: Notification) {
+            guard !applying, let table = note.object as? NSTableView else { return }
+            let ids = selection(in: table)
+            if ids != source.selection { source.selection = ids }
+        }
+
+        private func selection(in table: NSTableView) -> Set<String> {
+            Set(table.selectedRowIndexes.compactMap { source.rows.indices.contains($0) ? source.rows[$0].id : nil })
+        }
+
+        @objc func openRows(_ table: NSTableView) {
+            guard table.isEnabled, table.clickedRow >= 0 else { return }
+            let ids = selection(in: table)
+            if !ids.isEmpty { source.open(ids) }
+        }
+
+        func menu(for index: Int, table: NSTableView) -> NSMenu? {
+            let ids = selection(in: table)
+            let clicked = source.rows.indices.contains(index) ? source.rows[index] : nil
+            let items = source.menuItems(ids, clicked)
+            guard !items.isEmpty else { return nil }
+            let menu = NSMenu()
+            for action in items {
+                switch action {
+                case .separator: menu.addItem(.separator())
+                case let .item(title, invoke):
+                    let item = NSMenuItem(title: title, action: #selector(invokeMenu(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = invoke
+                    menu.addItem(item)
+                }
+            }
+            return menu
+        }
+
+        @objc private func invokeMenu(_ item: NSMenuItem) {
+            (item.representedObject as? () -> Void)?()
+        }
+    }
+}
+
+private final class HighlightRow: NSTableRowView {
+    var fill = NSColor.selectedContentBackgroundColor
+
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { isSelected ? .emphasized : .normal }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        fill.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 7, yRadius: 7).fill()
+    }
+}
+
+private final class TextCell: NSTableCellView {
+    private let value = NSTextField(labelWithString: "")
+    private var caption: NSTextField?
+    private var badge: NSView?
+    private var symbol: NSImageView?
+    private var colors = ShelfColors(dark: false, contrast: false, showBorders: false)
+    private var secondary = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        value.lineBreakMode = .byTruncatingTail
+        value.maximumNumberOfLines = 1
+        addSubview(value)
+        textField = value
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { updateInk() }
+    }
+
+    func configure(_ content: ShelfTableCellContent, icon: NSImage?, colors: ShelfColors) {
+        self.colors = colors
+        secondary = content.secondary
+        value.stringValue = content.title
+        value.font = content.style.font
+        if let subtitle = content.subtitle {
+            let label = caption ?? addCaption()
+            label.stringValue = subtitle
+            label.isHidden = false
+        } else {
+            caption?.isHidden = true
+        }
+        if let icon, let badgeColors = content.icon {
+            let image = symbol ?? addBadge()
+            image.image = icon
+            image.contentTintColor = NSColor(badgeColors.ink)
+            badge?.layer?.backgroundColor = NSColor(badgeColors.fill).cgColor
+            badge?.isHidden = false
+        } else {
+            badge?.isHidden = true
+        }
+        toolTip = content.tooltip
+        updateInk()
+        needsLayout = true
+    }
+
+    private func updateInk() {
+        let selected = backgroundStyle == .emphasized
+        value.textColor = NSColor(colors.rowInk(selected: selected, secondary: secondary))
+        caption?.textColor = NSColor(colors.rowInk(selected: selected, secondary: true))
+    }
+
+    private func addCaption() -> NSTextField {
+        let label = NSTextField(labelWithString: "")
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        label.font = ShelfTableCellStyle.subtitleFont
+        addSubview(label)
+        caption = label
+        return label
+    }
+
+    private func addBadge() -> NSImageView {
+        let container = NSView()
+        let image = NSImageView()
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 7
+        container.setAccessibilityElement(false)
+        image.imageScaling = .scaleProportionallyDown
+        container.addSubview(image)
+        addSubview(container)
+        badge = container
+        symbol = image
+        return image
+    }
+
+    override func layout() {
+        super.layout()
+        let padding: CGFloat = 4
+        let gap = badge?.isHidden == false ? 34.0 : 0
+        if let badge, !badge.isHidden {
+            badge.frame = NSRect(x: padding, y: (bounds.height - 26) / 2, width: 26, height: 26)
+            symbol?.frame = badge.bounds.insetBy(dx: 6, dy: 6)
+        }
+        let start = padding + gap
+        let width = max(0, bounds.width - start - padding)
+        if let caption, !caption.isHidden {
+            value.frame = NSRect(x: start, y: bounds.height / 2 - 1, width: width, height: 17)
+            caption.frame = NSRect(x: start, y: max(0, bounds.height / 2 - 14), width: width, height: 14)
+        } else {
+            value.frame = NSRect(x: start, y: (bounds.height - 18) / 2, width: width, height: 18)
+        }
+    }
+}

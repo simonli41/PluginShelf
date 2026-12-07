@@ -119,6 +119,18 @@ final class Fixture {
     #expect(after.changes(from: after).isEmpty)
 }
 
+@Test func snapshotComparisonKeepsTheLastEntryForARepeatedPath() {
+    func item(_ path: String, version: String) -> Plugin {
+        Plugin(path: path, name: path, format: .vst3, scope: "当前用户", version: version,
+               bundleID: "com.fixture.vst3", modified: Date(timeIntervalSince1970: 1), link: false)
+    }
+    let baseline = Snapshot([item("/Keep.vst3", version: "1"), item("/Remove.vst3", version: "1"),
+                             item("/Keep.vst3", version: "2")])
+    let current = Snapshot([item("/Keep.vst3", version: "3"), item("/Add.vst3", version: "1"),
+                            item("/Keep.vst3", version: "4")])
+    #expect(current.changes(from: baseline) == ["＋ 新增  /Add.vst3", "≈ 变更  /Keep.vst3  (2 → 4)", "− 移除  /Remove.vst3"])
+}
+
 @Test func receiptRelativePathsAndOutsideRoots() throws {
     #expect(try Receipts.paths(Data("My Plug.vst3\n".utf8), base: "/Library/Audio/Plug-Ins/VST3") == ["/Library/Audio/Plug-Ins/VST3/My Plug.vst3"])
     #expect(throws: (any Error).self) { try Receipts.paths(Data("../elsewhere".utf8), base: "/Library") }
@@ -128,9 +140,9 @@ final class Fixture {
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["PLUGIN_SHELF_LIVE_READ"] == "1"))
-func readRealCatalogAndReceipts() throws {
+func readRealCatalogAndReceipts() async throws {
     let layout = Layout(), r = Receipts(), inv = scan(layout)
-    let (receipts, warnings) = try r.discover(layout) { _, _ in }
+    let (receipts, warnings) = try await r.discover(layout) { _, _ in }
     var checked = false
     for receipt in receipts {
         let details = try r.details(receipt, layout: layout)
@@ -168,7 +180,7 @@ func readRealCatalogAndReceipts() throws {
     #expect(Receipts.insideForeignBundle("/Library/Application Support/Vendor/Manager.app/Contents/MacOS/app"))
 }
 
-@Test func inspectInstalledPackageAndGateReceiptRemoval() throws {
+@Test func inspectInstalledPackageAndGateReceiptRemoval() async throws {
     let f = try Fixture(), p = try f.plugin(), id = "org.example.Echo"
     let base = f.layout.libraries[0]
     let pref = base.appendingPathComponent("Preferences/test.echo.plist")
@@ -188,7 +200,8 @@ func readRealCatalogAndReceipts() throws {
         }
         return try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
     })
-    let package = try #require(receipts.discover(f.layout) { _, _ in }.0.first)
+    let (installed, _) = try await receipts.discover(f.layout) { _, _ in }
+    let package = try #require(installed.first)
     let details = try receipts.details(package, layout: f.layout)
     #expect(Set(details.candidates.map(\.path)) == [p.path, pref.path, support.path])
     #expect(throws: (any Error).self) { try receipts.checkForget(package, layout: f.layout) }

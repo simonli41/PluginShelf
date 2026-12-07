@@ -157,8 +157,11 @@ private struct CatalogRequest: Equatable {
 final class CatalogIndex {
     private let data: CatalogData
     var items: [CatalogItem] { data.items }
-    var families: [String: [CatalogItem]] { data.families }
     var vendors: [String] { data.vendors }
+
+    func familyCount(_ key: String) -> Int { data.familyIndices[key]?.count ?? 0 }
+    func firstInFamily(_ key: String) -> CatalogItem? { data.familyIndices[key]?.first.map { data.items[$0] } }
+    func membersOfFamily(_ key: String) -> [CatalogItem] { data.familyIndices[key]?.map { data.items[$0] } ?? [] }
 
     private var orderedIndices: [KeyPathComparator<CatalogItem>: [Int]] = [:]
     private var previous: (request: CatalogRequest, rows: [CatalogItem])?
@@ -178,7 +181,7 @@ final class CatalogIndex {
                 (item.kind == .mixed && [.effect, .instrument].contains(request.filter.kind))) &&
             (!request.filter.receiptOnly || item.receiptDate != nil) &&
             (!request.filter.favoritesOnly || item.favorite) &&
-            (!request.filter.familiesOnly || (self.families[item.familyKey]?.count ?? 0) > 1) &&
+            (!request.filter.familiesOnly || self.familyCount(item.familyKey) > 1) &&
             (request.family == nil || request.family == item.familyKey) &&
             dateMatches(item.date) && search.matches(item)
         }
@@ -202,7 +205,7 @@ final class CatalogIndex {
 
 struct CatalogData: Sendable {
     let items: [CatalogItem]
-    let families: [String: [CatalogItem]]
+    let familyIndices: [String: [Int]]
     let vendors: [String]
 
     func indices(sortedBy sort: KeyPathComparator<CatalogItem>) -> [Int] {
@@ -225,7 +228,8 @@ struct CatalogData: Sendable {
             return CatalogItem(plugin, receiptDate: receiptDates[plugin.id], override: overrides[plugin.id],
                                favorite: favorites.contains(plugin.id), relatedKind: types.count == 1 ? types.first : nil)
         }
-        families = Dictionary(grouping: items, by: \.familyKey)
+        let indexedItems = items
+        familyIndices = Dictionary(grouping: indexedItems.indices, by: { indexedItems[$0].familyKey })
         vendors = Set(items.map(\.vendor)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
