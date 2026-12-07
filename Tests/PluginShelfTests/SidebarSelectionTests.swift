@@ -112,4 +112,12 @@ func sidebarBackgroundTracksAllDestinationsAndProgrammaticNavigation() async thr
     model.focusLibrarySearch()
     try await Task.sleep(for: .milliseconds(250))
     try verify(.library, dark: false)
+
+    for page in [Page.installers, .snapshots, .receipts, .vault, .library, .installers] {
+        model.page = page
+        try await Task.sleep(for: .milliseconds(45))
+        #expect(model.page == page)
+    }
+    try await Task.sleep(for: .milliseconds(270))
+    try verify(.installers, dark: false)
 }

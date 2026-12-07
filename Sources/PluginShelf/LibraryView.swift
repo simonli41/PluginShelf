@@ -5,7 +5,7 @@ import SwiftUI
 struct LibraryView: View {
     @Environment(Model.self) private var m
     @Environment(\.shelfColors) private var colors
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.shelfReduceMotion) private var reduceMotion
     @AppStorage("shelfInspector") private var showInspector = true
     @FocusState private var searchFocused: Bool
     @State private var editItem: CatalogItem?
@@ -34,7 +34,7 @@ struct LibraryView: View {
                     if showInspector {
                         inspector(selected, catalog: catalog)
                             .frame(width: inspectorWidth)
-                            .transition(.opacity)
+                            .transition(ShelfMotion.inspectorTransition)
                     }
                 }
                 .frame(maxHeight: .infinity)

@@ -8,21 +8,18 @@ struct ShelfRowSelection: ViewModifier {
     func body(content: Content) -> some View {
         content
             .foregroundStyle(colors.rowInk(selected: selected))
-            .background {
-                RowSelectionAnchor(fill: selected ? NSColor(colors.rowSelection).cgColor : nil)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+            .shelfCheckBackground(selected, colors: colors)
     }
 }
 
 private struct RowSelectionAnchor: NSViewRepresentable {
     let fill: CGColor?
+    let reduceMotion: Bool
 
     func makeNSView(context: Context) -> Anchor { Anchor() }
 
     func updateNSView(_ view: Anchor, context: Context) {
-        view.apply(fill)
+        view.apply(fill, reduceMotion: reduceMotion)
     }
 
     static func dismantleNSView(_ view: Anchor, coordinator: ()) {
@@ -32,12 +29,14 @@ private struct RowSelectionAnchor: NSViewRepresentable {
     final class Anchor: NSView {
         private var fill: CGColor?
         private weak var row: NSTableRowView?
-        private var highlight: CALayer?
+        private var highlight = ShelfRowHighlight()
 
-        func apply(_ fill: CGColor?) {
+        func apply(_ fill: CGColor?, reduceMotion: Bool) {
             let changed = self.fill != fill
+            let newlySelected = self.fill == nil && fill != nil && row != nil
             self.fill = fill
-            if changed || fill != nil || row == nil { attach() }
+            if reduceMotion { highlight.settle() }
+            if changed || fill != nil || row == nil { attach(animate: newlySelected && !reduceMotion) }
         }
 
         override func viewWillMove(toSuperview newSuperview: NSView?) {
@@ -62,57 +61,96 @@ private struct RowSelectionAnchor: NSViewRepresentable {
         }
 
         func detach() {
-            removeHighlight()
+            highlight.remove()
             row = nil
         }
 
-        private func attach() {
+        private func attach(animate: Bool = false) {
             var ancestor = superview
             while let view = ancestor, !(view is NSTableRowView) { ancestor = view.superview }
             guard window != nil, let containingRow = ancestor as? NSTableRowView else {
                 detach()
                 return
             }
-            if row !== containingRow {
+            let sameRow = row === containingRow
+            if !sameRow {
                 detach()
                 guard let table = containingRow.enclosingScrollView?.documentView as? NSTableView else { return }
                 if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
                 row = containingRow
             }
-            let frame = containingRow.bounds.insetBy(dx: 8, dy: 1)
-            guard let fill, !frame.isEmpty else { removeHighlight(); return }
-            if let highlight, highlight.superlayer === containingRow.layer,
-               highlight.frame == frame, highlight.backgroundColor == fill { return }
-
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            defer { CATransaction.commit() }
-            let backdrop = highlight ?? CALayer()
-            if backdrop.superlayer !== containingRow.layer || containingRow.layer == nil {
-                containingRow.wantsLayer = true
-                containingRow.layer?.insertSublayer(backdrop, at: 0)
-                backdrop.cornerRadius = 7
-                backdrop.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-                highlight = backdrop
+            if let fill {
+                highlight.show(in: containingRow, fill: fill, inset: 8, animate: animate && sameRow)
+            } else {
+                highlight.remove()
             }
-            if backdrop.frame != frame { backdrop.frame = frame }
-            if backdrop.backgroundColor != fill { backdrop.backgroundColor = fill }
-        }
-
-        private func removeHighlight() {
-            highlight?.removeFromSuperlayer()
-            highlight = nil
         }
     }
 }
 
+/// A row owns its own background layer, so the compositor can fade selection
+/// independently of row layout and the table can reuse rows immediately.
+@MainActor
+struct ShelfRowHighlight {
+    static let animationKey = "selectionOpacity"
+    private var layer: CALayer?
+
+    mutating func show(in row: NSTableRowView, fill: CGColor, inset: CGFloat, animate: Bool) {
+        let frame = row.bounds.insetBy(dx: inset, dy: 1)
+        guard !frame.isEmpty else { remove(); return }
+        if let layer, layer.superlayer === row.layer,
+           layer.frame == frame, layer.backgroundColor == fill { return }
+
+        let needsAttachment = layer == nil || row.layer == nil || layer?.superlayer !== row.layer
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let backdrop = layer ?? CALayer()
+        if needsAttachment {
+            if row.layer == nil { row.wantsLayer = true }
+            row.layer?.insertSublayer(backdrop, at: 0)
+            backdrop.cornerRadius = 7
+            backdrop.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+            layer = backdrop
+        }
+        if backdrop.frame != frame { backdrop.frame = frame }
+        if backdrop.backgroundColor != fill { backdrop.backgroundColor = fill }
+        if needsAttachment && animate {
+            let fade = CABasicAnimation(keyPath: #keyPath(CALayer.opacity))
+            fade.fromValue = 0.58
+            fade.toValue = 1.0
+            fade.duration = ShelfMotion.rowDuration
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            backdrop.add(fade, forKey: Self.animationKey)
+        }
+    }
+
+    func settle() {
+        layer?.removeAnimation(forKey: Self.animationKey)
+    }
+
+    mutating func remove() {
+        settle()
+        layer?.removeFromSuperlayer()
+        layer = nil
+    }
+}
+
 extension View {
-    /// Checkable rows already have their own selection control.
     func shelfCheckBackground(_ checked: Bool, colors: ShelfColors) -> some View {
-        listRowBackground(
-            RoundedRectangle(cornerRadius: 7)
-                .fill(checked ? colors.rowSelection : .clear)
-                .padding(.horizontal, 8).padding(.vertical, 1)
-        )
+        modifier(ShelfSelectionBackground(fill: checked ? colors.rowSelection : nil))
+    }
+}
+
+private struct ShelfSelectionBackground: ViewModifier {
+    @Environment(\.shelfReduceMotion) private var reduceMotion
+    let fill: Color?
+
+    func body(content: Content) -> some View {
+        content.background {
+            RowSelectionAnchor(fill: fill.map { NSColor($0).cgColor }, reduceMotion: reduceMotion)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 }

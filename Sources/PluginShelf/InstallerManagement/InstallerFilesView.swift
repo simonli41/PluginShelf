@@ -5,7 +5,7 @@ import SwiftUI
 struct InstallerFilesView: View {
     @EnvironmentObject private var model: ShelfModel
     @Environment(\.shelfColors) private var colors
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.shelfReduceMotion) private var reduceMotion
     @AppStorage("showInstallerInspector") private var showInspector = true
     @FocusState private var searchFocused: Bool
     let page: ShelfPage
@@ -26,7 +26,7 @@ struct InstallerFilesView: View {
                     if showInspector {
                         InstallerFileInspector(item: selected, page: page, compact: inspectorWidth < 240)
                             .frame(width: inspectorWidth)
-                            .transition(.opacity)
+                            .transition(ShelfMotion.inspectorTransition)
                     }
                 }
                 .frame(maxHeight: .infinity)

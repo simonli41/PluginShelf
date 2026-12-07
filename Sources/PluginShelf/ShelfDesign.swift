@@ -98,12 +98,6 @@ enum ShelfMetrics {
     static let focusedBorderWidth: CGFloat = 2
 }
 
-enum ShelfMotion {
-    static let spatial = Animation.spring(duration: 0.28, bounce: 0.16)
-    static let effects = Animation.easeOut(duration: 0.14)
-    static let inspector = Animation.smooth(duration: 0.18, extraBounce: 0)
-}
-
 struct ShelfButtonStyle: ButtonStyle {
     enum Emphasis { case filled, tonal, outlined, quiet, destructive }
     let emphasis: Emphasis
@@ -123,7 +117,7 @@ struct ShelfButtonStyle: ButtonStyle {
     private struct Face: View {
         @Environment(\.shelfColors) private var colors
         @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.shelfReduceMotion) private var reduceMotion
         @State private var hovered = false
         let configuration: ButtonStyleConfiguration
         let emphasis: Emphasis
@@ -176,6 +170,8 @@ struct ShelfButtonStyle: ButtonStyle {
 }
 
 struct ShelfChoices<Value: Hashable>: View {
+    @Environment(\.shelfColors) private var colors
+    @Environment(\.shelfReduceMotion) private var reduceMotion
     @Binding var selection: Value
     let label: String
     let choices: [(String, Value)]
@@ -192,7 +188,22 @@ struct ShelfChoices<Value: Hashable>: View {
                 }
                 .buttonStyle(ShelfChoiceStyle(selected: selected, leading: index == 0, trailing: index == choices.count - 1))
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .anchorPreference(key: ShelfSelectionBounds.self, value: .bounds) { selected ? $0 : nil }
             }
+        }
+        .overlayPreferenceValue(ShelfSelectionBounds.self) { anchor in
+            GeometryReader { geometry in
+                if let anchor {
+                    let bounds = geometry[anchor]
+                    let height: CGFloat = colors.showBorders ? 3 : 2
+                    Capsule().fill(colors.onRowSelection)
+                        .frame(width: 13, height: height)
+                        .position(x: bounds.midX, y: bounds.maxY - 3 - height / 2)
+                        .animation(reduceMotion ? nil : ShelfMotion.selection, value: selection)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
@@ -211,7 +222,7 @@ struct ShelfChoices<Value: Hashable>: View {
         private struct Face: View {
             @Environment(\.shelfColors) private var colors
             @Environment(\.isEnabled) private var enabled
-            @Environment(\.accessibilityReduceMotion) private var reduceMotion
+            @Environment(\.shelfReduceMotion) private var reduceMotion
             @State private var hovered = false
             let label: ButtonStyleConfiguration.Label
             let selected: Bool
@@ -232,20 +243,14 @@ struct ShelfChoices<Value: Hashable>: View {
                     .frame(minWidth: ShelfMetrics.compactHeight, minHeight: ShelfMetrics.compactHeight)
                     .background {
                         shape.fill(selected ? colors.rowSelection : colors.container)
-                        if enabled && (pressed || hovered) { shape.fill(ink.opacity(pressed ? 0.12 : 0.07)) }
+                        shape.fill(ink.opacity(enabled ? (pressed ? 0.15 : hovered ? 0.07 : 0) : 0))
                         shape.strokeBorder(selected ? colors.primary.opacity(0.72) : colors.controlOutline,
                                            lineWidth: colors.controlBorderWidth)
-                    }
-                    .overlay(alignment: .bottom) {
-                        Capsule().fill(ink)
-                            .frame(width: 13, height: colors.showBorders ? 3 : 2)
-                            .opacity(selected ? 1 : 0)
-                            .padding(.bottom, 3)
-                            .accessibilityHidden(true).allowsHitTesting(false)
                     }
                     .contentShape(shape)
                     .animation(reduceMotion ? nil : ShelfMotion.effects, value: selected)
                     .animation(reduceMotion ? nil : ShelfMotion.effects, value: hovered)
+                    .animation(reduceMotion ? nil : ShelfMotion.effects, value: pressed)
                     .onHover { hovered = $0 }
             }
         }

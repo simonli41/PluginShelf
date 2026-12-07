@@ -43,11 +43,16 @@ struct InstallerManagementView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .modifier(ShelfCard())
-            } else if model.page == .history {
-                InstallerHistoryView()
             } else {
-                InstallerFilesView(page: model.page)
-                    .id(model.page)
+                ZStack(alignment: .topLeading) {
+                    if model.page == .history {
+                        InstallerHistoryView()
+                    } else {
+                        InstallerFilesView(page: model.page)
+                            .id(model.page)
+                    }
+                }
+                .shelfArrival(on: model.page, distance: 5, duration: 0.20)
             }
         }
         .task { model.start() }

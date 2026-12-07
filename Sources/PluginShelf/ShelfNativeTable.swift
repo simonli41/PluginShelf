@@ -56,6 +56,7 @@ enum ShelfTableAction {
 
 struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable where Row.ID == String {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.shelfReduceMotion) private var reduceMotion
     let rows: [Row]
     @Binding var selection: Set<String>
     @Binding var sort: KeyPathComparator<Row>
@@ -128,6 +129,7 @@ struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable wher
 
     final class Coordinator: NSObject, NSTableViewDelegate, NSTableViewDataSource {
         private var source: ShelfNativeTable
+        private var rowFill: CGColor
         private var rowIndices: [String: Int] = [:]
         private var applying = false
         private var imageCache: [String: NSImage] = [:]
@@ -135,12 +137,16 @@ struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable wher
         private var columnPositions: [String: Int] = [:]
         private var columnWidths: [String: CGFloat] = [:]
 
-        init(_ source: ShelfNativeTable) { self.source = source }
+        init(_ source: ShelfNativeTable) {
+            self.source = source
+            rowFill = NSColor(source.colors.rowSelection).cgColor
+        }
 
         func update(_ next: ShelfNativeTable, in table: NSTableView) {
             let rowsChanged = source.rows != next.rows || rowIndices.isEmpty && !next.rows.isEmpty
             let colorsChanged = source.colors != next.colors || table.tableColumns.isEmpty
             let protectsChanged = source.protectedPaths != next.protectedPaths
+            let motionChanged = source.reduceMotion != next.reduceMotion
             source = next
             applying = true
             defer { applying = false }
@@ -148,10 +154,18 @@ struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable wher
                 rowIndices = Dictionary(next.rows.enumerated().lazy.map { ($0.element.id, $0.offset) },
                                         uniquingKeysWith: { first, _ in first })
             }
-            if colorsChanged { table.gridColor = NSColor(next.colors.divider).withAlphaComponent(0.58) }
+            if colorsChanged {
+                rowFill = NSColor(next.colors.rowSelection).cgColor
+                table.gridColor = NSColor(next.colors.divider).withAlphaComponent(0.58)
+            }
             table.isEnabled = next.enabled
             let columnsChanged = updateColumns(table)
             if rowsChanged || colorsChanged || protectsChanged || columnsChanged { table.reloadData() }
+            if motionChanged {
+                table.enumerateAvailableRowViews { view, _ in
+                    (view as? HighlightRow)?.setReduceMotion(next.reduceMotion)
+                }
+            }
 
             let current = IndexSet(next.selection.compactMap { rowIndices[$0] })
             if table.selectedRowIndexes != current { table.selectRowIndexes(current, byExtendingSelection: false) }
@@ -199,7 +213,7 @@ struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable wher
             let id = NSUserInterfaceItemIdentifier("ShelfSelection")
             let view = (table.makeView(withIdentifier: id, owner: nil) as? HighlightRow) ?? HighlightRow()
             view.identifier = id
-            view.fill = NSColor(source.colors.rowSelection)
+            view.configure(fill: rowFill, reduceMotion: source.reduceMotion)
             return view
         }
 
@@ -269,14 +283,50 @@ struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable wher
 }
 
 private final class HighlightRow: NSTableRowView {
-    var fill = NSColor.selectedContentBackgroundColor
+    private var fill: CGColor?
+    private var reduceMotion = false
+    private var highlight = ShelfRowHighlight()
 
     override var interiorBackgroundStyle: NSView.BackgroundStyle { isSelected ? .emphasized : .normal }
 
-    override func drawSelection(in dirtyRect: NSRect) {
-        guard selectionHighlightStyle != .none else { return }
-        fill.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 7, yRadius: 7).fill()
+    override var isSelected: Bool {
+        didSet { if isSelected != oldValue { updateHighlight(animate: !reduceMotion) } }
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {}
+
+    override func layout() {
+        super.layout()
+        if isSelected { updateHighlight() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateHighlight()
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        highlight.remove()
+    }
+
+    func configure(fill: CGColor, reduceMotion: Bool) {
+        self.fill = fill
+        setReduceMotion(reduceMotion)
+        updateHighlight()
+    }
+
+    func setReduceMotion(_ value: Bool) {
+        reduceMotion = value
+        if value { highlight.settle() }
+    }
+
+    private func updateHighlight(animate: Bool = false) {
+        if isSelected, window != nil, selectionHighlightStyle != .none, let fill {
+            highlight.show(in: self, fill: fill, inset: 4, animate: animate)
+        } else {
+            highlight.remove()
+        }
     }
 }
 

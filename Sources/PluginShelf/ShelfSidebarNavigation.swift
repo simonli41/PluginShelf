@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ShelfSidebarNavigation: View {
     @Environment(\.shelfColors) private var colors
+    @Environment(\.shelfReduceMotion) private var reduceMotion
     @FocusState private var focused: Page?
     let selected: Page
     let navigate: (Page) -> Void
@@ -15,6 +16,20 @@ struct ShelfSidebarNavigation: View {
             VStack(alignment: .leading, spacing: 16) {
                 group("资源库", Self.library)
                 group("维护", Self.maintenance)
+            }
+            .backgroundPreferenceValue(ShelfSelectionBounds.self) { anchor in
+                GeometryReader { geometry in
+                    if let anchor {
+                        let bounds = geometry[anchor]
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(colors.sidebarSelection)
+                            .frame(width: bounds.width, height: bounds.height)
+                            .position(x: bounds.midX, y: bounds.midY)
+                            .animation(reduceMotion ? nil : ShelfMotion.selection, value: selected)
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
             .padding(.horizontal, 8)
             .padding(.top, 2)
@@ -50,9 +65,9 @@ struct ShelfSidebarNavigation: View {
             }
             .shelfType(.control, weight: .medium)
             .foregroundStyle(isCurrent ? colors.onSidebarSelection : colors.muted)
+            .animation(reduceMotion ? nil : ShelfMotion.effects, value: isCurrent)
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 35, alignment: .leading)
-            .background(isCurrent ? colors.sidebarSelection : .clear, in: RoundedRectangle(cornerRadius: 8))
             .overlay(alignment: .leading) {
                 if focused == page && !isCurrent {
                     Capsule().fill(colors.primary)
@@ -65,6 +80,7 @@ struct ShelfSidebarNavigation: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .anchorPreference(key: ShelfSelectionBounds.self, value: .bounds) { isCurrent ? $0 : nil }
         .focusable(interactions: .edit)
         .focused($focused, equals: page)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])

@@ -64,7 +64,6 @@ struct MainView: View {
     @Environment(Model.self) private var m
     @EnvironmentObject private var installers: ShelfModel
     @Environment(\.shelfColors) private var colors
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var finder = false
     @State private var warnings = false
     @State private var rules = false
@@ -99,14 +98,13 @@ struct MainView: View {
                 }
                 .frame(maxHeight: .infinity)
                 .disabled(m.page != .installers && m.busy != nil)
-                .transition(.opacity)
-                .animation(reduceMotion ? nil : ShelfMotion.effects, value: m.page)
                 if m.page != .installers && !m.warnings.isEmpty {
                     Button("查看 \(m.warnings.count) 条扫描提示", systemImage: "exclamationmark.triangle") {
                         warnings = true
                     }.buttonStyle(ShelfButtonStyle(.quiet, compact: true))
                 }
             }
+            .shelfArrival(on: m.page)
             .padding(.horizontal, ShelfMetrics.margin)
             .padding(.top, 16)
             .padding(.bottom, 16)

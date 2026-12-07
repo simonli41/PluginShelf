@@ -42,6 +42,21 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try await Task.sleep(for: .milliseconds(350))
     #expect(installers.snapshot == nil)
     func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+    func verifyInspectorLayout(in table: NSTableView, key: String) async throws {
+        let viewport = try #require(table.enclosingScrollView)
+        let widthWithInspector = viewport.bounds.width
+        defaults.set(false, forKey: key)
+        try await Task.sleep(for: .milliseconds(320))
+        #expect(viewport.bounds.width > widthWithInspector + 150)
+        defaults.set(true, forKey: key)
+        try await Task.sleep(for: .milliseconds(45))
+        defaults.set(false, forKey: key)
+        try await Task.sleep(for: .milliseconds(45))
+        defaults.set(true, forKey: key)
+        try await Task.sleep(for: .milliseconds(330))
+        #expect(abs(viewport.bounds.width - widthWithInspector) <= 1)
+    }
+
     func clickHeader(_ title: String) async throws -> NSTableView {
         let tables = views(host).compactMap { $0 as? NSTableView }
         let table = try #require(tables.first { $0.headerView != nil && $0.tableColumns.contains { $0.title == title } },
@@ -70,6 +85,8 @@ func installerNavigationAndActionsInSameWindow() async throws {
     _ = try await clickHeader("格式")
     #expect(plugins.catalogOrder == .format && plugins.selected == ["/Button 2"])
     #expect(!catalogTable.sortDescriptors.isEmpty)
+    try await verifyInspectorLayout(in: catalogTable, key: "shelfInspector")
+    #expect(plugins.selected == ["/Button 2"])
     let firstCell = catalogTable.rect(ofRow: 0)
     let point = catalogTable.convert(NSPoint(x: firstCell.minX + 20, y: firstCell.midY), to: nil)
     let rightClick = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
@@ -88,12 +105,13 @@ func installerNavigationAndActionsInSameWindow() async throws {
     let extra = try #require(installers.snapshot?.downloads.first { $0.name == larger.lastPathComponent })
     installers.setChecked(false, for: extra)
     installers.selectedItemID = file.lastPathComponent
-    _ = try await clickHeader("大小")
+    let installerTable = try await clickHeader("大小")
     let firstDirection = installers.fileSort.order
     let firstNames = installers.visibleItems.map(\.name)
     _ = try await clickHeader("大小")
     #expect(installers.order == .largest && installers.fileSort.order != firstDirection)
     #expect(installers.visibleItems.map(\.name) == Array(firstNames.reversed()))
+    try await verifyInspectorLayout(in: installerTable, key: "showInstallerInspector")
     #expect(installers.selectedItemID == file.lastPathComponent && installers.checkedItems.map(\.name) == [file.lastPathComponent])
     func press(suffix: String, in target: NSWindow? = nil) throws {
         try pressFixtureButton(suffix, in: target ?? window)
