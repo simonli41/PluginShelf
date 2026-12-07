@@ -169,7 +169,7 @@ public struct Receipts: Sendable {
         let folded = body.lowercased()
         guard pluginSuffixes.contains(where: { foldedBase.contains($0) || folded.range(of: $0, options: .literal) != nil })
         else { return nil }
-        let libraries = layout.libraries.map { $0.path + "/" }
+        let libraries = layout.libraries.map { $0.path == "/" ? "/" : $0.path + "/" }
         let roots = Set(try Self.payloadPaths(body, base: base) { path in
             guard libraries.contains(where: path.hasPrefix) else { return nil as String? }
             return bundleRoot(path, layout: layout, allowApps: false)
