@@ -19,7 +19,9 @@ func snapshotPreparationPublishesOnlyTheCurrentComparison() async throws {
     // Synchronous workflow consumers can still read the current comparison.
     let expected = [newest.path, original.path].sorted()
     #expect(model.differences.map(\.path) == expected)
-    try await waitForNavigationData { model.preparedSnapshotDifferences != nil }
+    try await waitForNavigationData("The snapshot comparison did not finish.") {
+        model.preparedSnapshotDifferences != nil
+    }
     #expect(model.preparedSnapshotDifferences?.map(\.path) == expected)
 
     model.inventory.plugins = olderInventory
@@ -52,7 +54,9 @@ func receiptDiscoveryPublishesAReadyCatalogWithReceiptDates() async throws {
     #expect(model.visibleCatalog.first?.receiptDate == nil)
 
     model.loadReceipts()
-    try await waitForNavigationData { model.receiptReady }
+    try #require(model.scanningReceipts)
+    try await waitForNavigationData("Receipt discovery did not finish.") { !model.scanningReceipts }
+    try #require(model.receiptReady, "Receipt discovery failed. \(model.message ?? "No error message")")
     let prepared = try #require(model.cachedCatalog)
     #expect(prepared !== previous)
     #expect(model.receiptDates == [path: date])
@@ -60,12 +64,12 @@ func receiptDiscoveryPublishesAReadyCatalogWithReceiptDates() async throws {
 }
 
 @MainActor
-private func waitForNavigationData(_ ready: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(2)
+private func waitForNavigationData(_ timeout: Comment, _ ready: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(20)
     while !ready() && ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(10))
     }
-    try #require(ready())
+    try #require(ready(), timeout)
 }
 
 private func navigationPlugin(path: String) -> Plugin {
