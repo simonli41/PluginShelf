@@ -57,3 +57,25 @@
 | PKG | 3,744,874 字节 | 3,601,210 字节 | 3.8% |
 
 完整样本和校验统计在 `dist/performance-26/paired-final/shipping-comparison.json`，安装包模型基准另见 `dist/performance-26/installer-diagnostics/comparison.json`。模型局部计时、窗口响应、显示回调和常驻内存各自记录，倍率仅适用于对应样本。
+
+## 稳定性与交付
+
+- Apple Silicon 的缩小体积版启用原生窗口、本机只读扫描、废纸篓和临时卷测试，执行并通过 91 项。Intel 以 Rosetta 运行同一编译配置的原生窗口套件，执行并通过 87 项。两个套件各发现 102 项，剩余为单独启用的性能、系统授权和宿主环境用例。覆盖深浅主题、缩窄窗口、选中样式、侧栏中途切换、减弱动态效果、安装包与归档状态。
+- 原生窗口持续运行 180 秒，完成 1,985 次切页、筛选、滚动、选中或窗口变化和 28 次临时插件暂存与恢复校验。预热时物理内存 78.9 MiB，采样峰值 86.5 MiB，结束时 84.3 MiB。压力脚本中的操作 P95 为 81.83 ms，上一次构建 25 的同脚本记录为 76.70 ms。它包含窗口调整、主线程动作和按周期执行的文件恢复等待，日常切页耗时以上一节的原生窗口对照为准。
+- 本地通用版本使用 macOS 15.5 SDK，部署目标为 macOS 15.0。Apple Silicon 与 Intel 切片各自的签名和独立插件检查通过，两端均扫描出 309 项插件和 0 条扫描警告。ZIP 和 PKG 解包内容与本地 App 一致，应用图标的 SHA-256 与构建 25 一致。
+- 本地签名及校验完成后替换 `dist/PluginShelf.app` 并启动构建 26。构建 25 的 App、安装包、预览和校验文件封存在 `dist/build-25`。
+
+从仓库根目录可以复跑 Release 测试和通用包校验。性能和压力测试创建临时数据。原生窗口测试会打开测试窗口。
+
+```sh
+PLUGIN_SHELF_NATIVE_UI=1 PLUGIN_SHELF_LIVE_READ=1 \
+  PLUGIN_SHELF_TEST_TRASH=1 PLUGIN_SHELF_TEST_HOST_VOLUME=1 \
+  swift test -c release -Xswiftc -Osize --disable-xctest --no-parallel
+python3 scripts/benchmark.py run dist/performance-local --ui --skip-build
+python3 scripts/native-soak.py --skip-build --seconds 180
+DIST_DIR=dist/verification-local scripts/build-app.sh
+DIST_DIR=dist/verification-local scripts/build-installer-pkg.py
+python3 scripts/verify-build.py dist/verification-local
+```
+
+本次运行日志位于 `dist/performance-26/validation`。原生套件日志为 `size-native.log` 和 `size-intel-native.log`，压力测试为 `soak-final.log`，签名校验及 App 启动结果为 `promotion.log`。
