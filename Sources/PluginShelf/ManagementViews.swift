@@ -282,7 +282,7 @@ struct SnapshotView: View {
     @State private var selectedPath: String?
 
     var body: some View {
-        let changes = m.differences
+        let changes = m.preparedSnapshotDifferences
         VStack(alignment: .leading, spacing: ShelfMetrics.gap) {
             HStack(spacing: 8) {
                 Button(m.baseline == nil ? "记录当前清单" : "更新基准…", systemImage: "camera") {
@@ -302,15 +302,19 @@ struct SnapshotView: View {
                 ShelfEmptyState(title: "先记录安装前的清单", symbol: "square.stack.3d.up",
                                 description: "安装完成后按 ⌘R 刷新，即可查看变化。")
                     .modifier(ShelfCard())
-            } else if changes.isEmpty {
-                ShelfEmptyState(title: "相对基准没有变化", symbol: "equal.circle")
-                    .modifier(ShelfCard())
-            } else {
+            } else if let changes, !changes.isEmpty {
                 List(changes, selection: $selectedPath) { change in
                     changeRow(change)
                         .modifier(ShelfRowSelection(selected: selectedPath == change.id))
                         .tag(change.id)
                 }.shelfList()
+            } else if changes == nil {
+                ProgressView("正在比较清单")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .modifier(ShelfCard())
+            } else {
+                ShelfEmptyState(title: "相对基准没有变化", symbol: "equal.circle")
+                    .modifier(ShelfCard())
             }
         }
         .confirmationDialog("用当前扫描覆盖旧基准？", isPresented: $replace) {

@@ -71,6 +71,7 @@ func fileRowsKeepVisibleSelectionAndCenteredText() async throws {
     try await Task.sleep(for: .milliseconds(320))
 
     func tables(in view: NSView) -> [NSTableView] {
+        guard !view.isHidden else { return [] }
         if let table = view as? NSTableView { return [table] }
         return view.subviews.flatMap(tables)
     }

@@ -27,6 +27,8 @@ private struct RowSelectionAnchor: NSViewRepresentable {
     }
 
     final class Anchor: NSView {
+        private static let pendingStyleUpdates = NSHashTable<NSTableView>(options: [.weakMemory, .objectPointerPersonality])
+
         private var fill: CGColor?
         private weak var row: NSTableRowView?
         private var highlight = ShelfRowHighlight()
@@ -76,13 +78,24 @@ private struct RowSelectionAnchor: NSViewRepresentable {
             if !sameRow {
                 detach()
                 guard let table = containingRow.enclosingScrollView?.documentView as? NSTableView else { return }
-                if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+                Self.scheduleHighlightStyle(for: table)
                 row = containingRow
             }
             if let fill {
                 highlight.show(in: containingRow, fill: fill, inset: 8, animate: animate && sameRow)
             } else {
                 highlight.remove()
+            }
+        }
+
+        private static func scheduleHighlightStyle(for table: NSTableView) {
+            guard table.selectionHighlightStyle != .none, !pendingStyleUpdates.contains(table) else { return }
+            pendingStyleUpdates.add(table)
+            // AppKit can attach a row while its table delegate is still creating cells.
+            DispatchQueue.main.async { [weak table] in
+                guard let table else { return }
+                pendingStyleUpdates.remove(table)
+                if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
             }
         }
     }

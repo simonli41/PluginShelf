@@ -59,9 +59,15 @@ func sidebarHighlightSlidesAsOneShapeAndSnapsWithReducedMotion() async throws {
     defer { window.close() }
     try await Task.sleep(for: .milliseconds(130))
 
-    func highlightCenter() throws -> CGFloat {
+    func highlightView(in view: NSView) -> SidebarHighlightView? {
+        (view as? SidebarHighlightView) ?? view.subviews.lazy.compactMap(highlightView).first
+    }
+
+    let highlight = try #require(highlightView(in: host)).selectionLayer
+    let animationKey = SidebarHighlightView.animationKey
+    func highlightCenter(dark: Bool = true) throws -> CGFloat {
         let bitmap = try NativeRowBitmap(root: host).bitmap
-        let palette = ShelfColors(dark: true, contrast: false, showBorders: false)
+        let palette = ShelfColors(dark: dark, contrast: false, showBorders: false)
         let fill = try #require(NSColor(palette.sidebarSelection).usingColorSpace(.sRGB))
         let x = bitmap.pixelsWide * 4 / 5
         let painted = (0..<bitmap.pixelsHigh).filter { y in
@@ -76,23 +82,54 @@ func sidebarHighlightSlidesAsOneShapeAndSnapsWithReducedMotion() async throws {
     }
 
     let start = try highlightCenter()
+    let startPosition = highlight.position.y
     state.destination = .snapshots
     var frames: [CGFloat] = []
     for _ in 0..<9 {
         try await Task.sleep(for: .milliseconds(17))
-        frames.append(try highlightCenter())
+        frames.append(highlight.presentation()?.position.y ?? highlight.position.y)
     }
-    try await Task.sleep(for: .milliseconds(190))
+    try await Task.sleep(for: .milliseconds(140))
     let end = try highlightCenter()
-    print("SHELF_MOTION sidebar-travel-pt \(frames.map { $0 - start })")
+    let endPosition = highlight.position.y
+    let lower = min(startPosition, endPosition)
+    let upper = max(startPosition, endPosition)
+    print("SHELF_MOTION sidebar-travel-pt \(frames.map { abs($0 - startPosition) })")
     #expect(end > start + 120)
-    #expect(frames.contains { $0 > start + 3 && $0 < end - 3 })
+    #expect(frames.contains { $0 > lower + 3 && $0 < upper - 3 })
 
+    state.destination = .library
+    var intermediate: CGFloat?
+    for _ in 0..<10 {
+        try await Task.sleep(for: .milliseconds(10))
+        if let y = highlight.presentation()?.position.y, y > lower + 6, y < upper - 6 {
+            intermediate = y
+            break
+        }
+    }
+    let beforeRetarget = try #require(intermediate)
+    state.destination = .receipts
+    try await Task.sleep(for: .milliseconds(30))
+    let retargeted = try #require(highlight.animation(forKey: animationKey) as? CABasicAnimation)
+    let from = try #require(retargeted.fromValue as? NSValue).pointValue.y
+    #expect(abs(from - beforeRetarget) < 55 && abs(from - startPosition) > 3)
+
+    window.appearance = NSAppearance(named: .aqua)
+    window.setContentSize(NSSize(width: 245, height: 375))
+    try await Task.sleep(for: .milliseconds(95))
+    #expect(highlight.animation(forKey: animationKey) == nil)
+    #expect(try highlightCenter(dark: false) > start + 20)
+
+    state.destination = .vault
+    try await Task.sleep(for: .milliseconds(40))
+    #expect(highlight.animation(forKey: animationKey) != nil)
     state.reduceMotion = true
     try await Task.sleep(for: .milliseconds(40))
+    #expect(highlight.animation(forKey: animationKey) == nil)
     state.destination = .library
-    try await Task.sleep(for: .milliseconds(35))
-    #expect(abs(try highlightCenter() - start) <= 0.7)
+    try await Task.sleep(for: .milliseconds(45))
+    #expect(highlight.animation(forKey: animationKey) == nil)
+    #expect(abs(try highlightCenter(dark: false) - start) <= 0.7)
 }
 
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["PLUGIN_SHELF_NATIVE_UI"] == "1"))

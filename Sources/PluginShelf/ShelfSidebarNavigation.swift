@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ShelfSidebarNavigation: View {
@@ -17,16 +18,11 @@ struct ShelfSidebarNavigation: View {
                 group("资源库", Self.library)
                 group("维护", Self.maintenance)
             }
-            .backgroundPreferenceValue(ShelfSelectionBounds.self) { anchor in
+            .backgroundPreferenceValue(SidebarRowBounds.self) { rows in
                 GeometryReader { geometry in
-                    if let anchor {
-                        let bounds = geometry[anchor]
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(colors.sidebarSelection)
-                            .frame(width: bounds.width, height: bounds.height)
-                            .position(x: bounds.midX, y: bounds.midY)
-                            .animation(reduceMotion ? nil : ShelfMotion.selection, value: selected)
-                    }
+                    SidebarHighlight(page: selected, bounds: rows[selected].map { geometry[$0] },
+                                     canvasSize: geometry.size, color: NSColor(colors.sidebarSelection).cgColor,
+                                     reduceMotion: reduceMotion)
                 }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -65,7 +61,6 @@ struct ShelfSidebarNavigation: View {
             }
             .shelfType(.control, weight: .medium)
             .foregroundStyle(isCurrent ? colors.onSidebarSelection : colors.muted)
-            .animation(reduceMotion ? nil : ShelfMotion.effects, value: isCurrent)
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, minHeight: 35, alignment: .leading)
             .overlay(alignment: .leading) {
@@ -80,7 +75,7 @@ struct ShelfSidebarNavigation: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .anchorPreference(key: ShelfSelectionBounds.self, value: .bounds) { isCurrent ? $0 : nil }
+        .anchorPreference(key: SidebarRowBounds.self, value: .bounds) { [page: $0] }
         .focusable(interactions: .edit)
         .focused($focused, equals: page)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
@@ -93,6 +88,95 @@ struct ShelfSidebarNavigation: View {
             focused = next
             navigate(next)
             return .handled
+        }
+    }
+}
+
+private struct SidebarRowBounds: PreferenceKey {
+    static var defaultValue: [Page: Anchor<CGRect>] { [:] }
+
+    static func reduce(value: inout [Page: Anchor<CGRect>], nextValue: () -> [Page: Anchor<CGRect>]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, bounds in bounds })
+    }
+}
+
+private struct SidebarHighlight: NSViewRepresentable {
+    let page: Page
+    let bounds: CGRect?
+    let canvasSize: CGSize
+    let color: CGColor
+    let reduceMotion: Bool
+
+    func makeNSView(context: Context) -> SidebarHighlightView {
+        SidebarHighlightView(frame: .zero)
+    }
+
+    func updateNSView(_ view: SidebarHighlightView, context: Context) {
+        view.place(at: bounds, on: page, in: canvasSize, fill: color, reduceMotion: reduceMotion)
+    }
+}
+
+final class SidebarHighlightView: NSView {
+    static let animationKey = "sidebarSelectionPosition"
+    let selectionLayer = CALayer()
+    private var destination: Page?
+    private var canvasSize = CGSize.zero
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        selectionLayer.cornerRadius = 8
+        selectionLayer.isHidden = true
+        layer?.addSublayer(selectionLayer)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { selectionLayer.removeAnimation(forKey: Self.animationKey) }
+    }
+
+    func place(at bounds: CGRect?, on page: Page, in size: CGSize, fill: CGColor, reduceMotion: Bool) {
+        if reduceMotion || canvasSize != size { selectionLayer.removeAnimation(forKey: Self.animationKey) }
+        guard let bounds, !bounds.isEmpty, let layer else {
+            selectionLayer.isHidden = true
+            destination = nil
+            selectionLayer.removeAnimation(forKey: Self.animationKey)
+            return
+        }
+        // SwiftUI anchors use a top-left origin. The backing layer can use either orientation.
+        let target = CGPoint(x: bounds.midX, y: layer.isGeometryFlipped ? bounds.midY : size.height - bounds.midY)
+        let move = selectionLayer.position != target
+        let resize = selectionLayer.bounds.size != bounds.size
+        let recolor = selectionLayer.backgroundColor != fill
+        let animate = move && destination != nil && destination != page && canvasSize == size
+            && window != nil && !reduceMotion
+        let start = animate ? selectionLayer.presentation()?.position ?? selectionLayer.position : target
+        destination = page
+        canvasSize = size
+        guard move || resize || recolor || selectionLayer.isHidden else { return }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        selectionLayer.isHidden = false
+        if resize {
+            selectionLayer.bounds = CGRect(origin: .zero, size: bounds.size)
+        }
+        if recolor { selectionLayer.backgroundColor = fill }
+        guard move else { return }
+        selectionLayer.removeAnimation(forKey: Self.animationKey)
+        selectionLayer.position = target
+        if animate && start != target {
+            let slide = CABasicAnimation(keyPath: #keyPath(CALayer.position))
+            slide.fromValue = NSValue(point: start)
+            slide.toValue = NSValue(point: target)
+            slide.duration = 0.19
+            slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.66, 0.31, 1)
+            selectionLayer.add(slide, forKey: Self.animationKey)
         }
     }
 }

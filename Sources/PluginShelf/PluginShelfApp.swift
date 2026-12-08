@@ -82,33 +82,9 @@ struct MainView: View {
             }
             .navigationSplitViewColumnWidth(min: 164, ideal: 198, max: 246)
         } detail: {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 8) {
-                    ShelfHeading(title: m.page.rawValue, subtitle: subtitle)
-                    if m.page == .library { HostVisibilityControls().disabled(m.busy != nil || !m.inventoryReady) }
-                }
-                Group {
-                    switch m.page {
-                    case .library: LibraryView()
-                    case .receipts: ReceiptView()
-                    case .vault: HistoryView(finder: finder)
-                    case .snapshots: SnapshotView()
-                    case .installers: InstallerManagementView()
-                    }
-                }
-                .frame(maxHeight: .infinity)
-                .disabled(m.page != .installers && m.busy != nil)
-                if m.page != .installers && !m.warnings.isEmpty {
-                    Button("查看 \(m.warnings.count) 条扫描提示", systemImage: "exclamationmark.triangle") {
-                        warnings = true
-                    }.buttonStyle(ShelfButtonStyle(.quiet, compact: true))
-                }
-            }
-            .shelfArrival(on: m.page)
-            .padding(.horizontal, ShelfMetrics.margin)
-            .padding(.top, 16)
-            .padding(.bottom, 16)
-            .background(colors.surface)
+            ShelfPageViewport(page: m.page, installerPage: m.page == .installers ? installers.page : nil,
+                              model: m, installers: installers, finder: finder, warnings: $warnings)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -191,20 +167,4 @@ struct MainView: View {
         }
     }
 
-    private var subtitle: String {
-        switch m.page {
-        case .library:
-            if !m.inventoryReady { return "正在读取插件目录" }
-            return "\(m.inventory.plugins.count) 个插件文件 · \(Set(m.inventory.plugins.map(\.format)).count) 种格式"
-        case .receipts: return "按安装包检查插件、独立程序与关联文件"
-        case .vault: return "恢复停用项、撤销目录整理或处理暂存文件"
-        case .snapshots: return "查看安装前后新增、移除和变更的插件"
-        case .installers:
-            switch installers.page {
-            case .inbox: return "将勾选的安装包移到「\(installers.folderName)」里的「安装包归档」。"
-            case .archive: return "\(installers.folderName) / 安装包归档"
-            case .history: return "按批次查看归档记录，或恢复到「\(installers.folderName)」。"
-            }
-        }
-    }
 }

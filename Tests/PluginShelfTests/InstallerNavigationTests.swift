@@ -41,7 +41,10 @@ func installerNavigationAndActionsInSameWindow() async throws {
     defer { window.close() }
     try await Task.sleep(for: .milliseconds(350))
     #expect(installers.snapshot == nil)
-    func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+    func views(_ view: NSView) -> [NSView] {
+        guard !view.isHidden else { return [] }
+        return [view] + view.subviews.flatMap(views)
+    }
     func verifyInspectorLayout(in table: NSTableView, key: String) async throws {
         let viewport = try #require(table.enclosingScrollView)
         let widthWithInspector = viewport.bounds.width
@@ -102,6 +105,7 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try pressFixtureButton("安装包", in: window, leading: 174)
     try await Task.sleep(for: .milliseconds(450))
     #expect(plugins.page == .installers)
+    #expect(catalogTable.isHiddenOrHasHiddenAncestor)
     let extra = try #require(installers.snapshot?.downloads.first { $0.name == larger.lastPathComponent })
     installers.setChecked(false, for: extra)
     installers.selectedItemID = file.lastPathComponent
@@ -204,6 +208,13 @@ func installerNavigationAndActionsInSameWindow() async throws {
     try pressFixtureButton("插件库", in: window, leading: 174)
     try await Task.sleep(for: .milliseconds(250))
     #expect(plugins.page == .library && host.window === window)
+    #expect(catalogTable.window === window && views(host).contains { $0 === catalogTable })
+    #expect(plugins.selected == ["/Button 2", "/Button 10"])
+    plugins.page = .vault
+    try await Task.sleep(for: .milliseconds(80))
+    plugins.focusLibrarySearch()
+    try await Task.sleep(for: .milliseconds(230))
+    #expect(plugins.page == .library && window.firstResponder is NSTextView)
 }
 
 // Dispatch the native click only to this test window.

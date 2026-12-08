@@ -130,6 +130,7 @@ final class ProbeDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func firstLargeTable(in view: NSView) -> NSTableView? {
+        guard !view.isHidden else { return nil }
         if let table = view as? NSTableView, table.numberOfRows > 100 { return table }
         return view.subviews.lazy.compactMap(firstLargeTable).first
     }

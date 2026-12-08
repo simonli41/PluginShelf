@@ -347,6 +347,7 @@ func performanceWindowInstallers() async throws {
 
 @MainActor
 private func largeTable(in view: NSView) -> NSTableView? {
+    guard !view.isHidden else { return nil }
     if let table = view as? NSTableView, table.numberOfRows > 100 { return table }
     return view.subviews.lazy.compactMap(largeTable).first
 }

@@ -27,7 +27,12 @@ final class Model {
     var page = Page.library
     @ObservationIgnored var cachedCatalog: CatalogIndex?
     private(set) var catalogRevision = 0
-    var inventory = Inventory() { didSet { invalidateCatalog() } }
+    var inventory = Inventory() {
+        didSet {
+            invalidateCatalog()
+            prepareSnapshotDifferences()
+        }
+    }
     var history: [Batch] = []
     var historyWarnings: [String] = []
     var warnings: [String] { inventory.warnings + historyWarnings + receiptWarnings }
@@ -60,7 +65,8 @@ final class Model {
     var scanningReceipts = false
     var receiptProgress = ""
     var receiptWarnings: [String] = []
-    var baseline: Snapshot?
+    var baseline: Snapshot? { didSet { prepareSnapshotDifferences() } }
+    private(set) var preparedSnapshotDifferences: [Snapshot.Change]? = []
     var filters: Set<String> = []
     var ignored = Set<String>()
     var inventoryReady = false
@@ -68,6 +74,7 @@ final class Model {
     @ObservationIgnored private var receiptTask: Task<Void, Never>?
     @ObservationIgnored private var receiptScanID: UUID?
     @ObservationIgnored private var detailsTask: Task<Void, Never>?
+    @ObservationIgnored private var snapshotTask: Task<Void, Never>?
     @ObservationIgnored private var operationID = UUID()
     @ObservationIgnored private var activeTask: Task<Void, Never>?
     let defaults: UserDefaults
@@ -106,7 +113,32 @@ final class Model {
         let ids = selected
         return visibleCatalog.lazy.filter { ids.contains($0.id) }.map(\.plugin)
     }
-    var differences: [Snapshot.Change] { baseline.map { Snapshot(inventory.plugins).changeEntries(from: $0) } ?? [] }
+    var differences: [Snapshot.Change] {
+        preparedSnapshotDifferences ?? baseline.map { Snapshot(inventory.plugins).changeEntries(from: $0) } ?? []
+    }
+
+    private func prepareSnapshotDifferences() {
+        snapshotTask?.cancel()
+        guard let baseline else {
+            snapshotTask = nil
+            preparedSnapshotDifferences = []
+            return
+        }
+
+        preparedSnapshotDifferences = nil
+        let plugins = inventory.plugins
+        snapshotTask = Task.detached(priority: .utility) { [weak self] in
+            guard !Task.isCancelled else { return }
+            let changes = Snapshot(plugins).changeEntries(from: baseline)
+            await self?.publishSnapshotDifferences(changes)
+        }
+    }
+
+    private func publishSnapshotDifferences(_ changes: [Snapshot.Change]) {
+        guard !Task.isCancelled else { return }
+        preparedSnapshotDifferences = changes
+        snapshotTask = nil
+    }
     func displayPath(_ path: String) -> String {
         let userLibrary = layout.libraries[0].path
         return path.hasPrefix(userLibrary + "/") ? "~/Library" + path.dropFirst(userLibrary.count) : path
@@ -163,26 +195,47 @@ final class Model {
         let reader = receiptReader
         receiptTask = Task {
             let worker = Task.detached {
-                try await reader.discover(layout) { done, total in
+                let (rows, warnings) = try await reader.discover(layout) { done, total in
                     Task { @MainActor in
                         if self.receiptScanID == scanID && self.scanningReceipts {
                             self.receiptProgress = "已检查 \(done) / \(total) 张收据"
                         }
                     }
                 }
-            }
-            do {
-                let (rows, warnings) = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-                try Task.checkCancellation()
-                receipts = rows; receiptWarnings = warnings; receiptReady = true
                 var dates: [String: Date] = [:]
                 for row in rows {
                     guard let date = row.date else { continue }
                     for path in row.plugins { dates[path] = max(dates[path] ?? date, date) }
                 }
-                if dates != receiptDates { receiptDates = dates }
+                return (rows, warnings, dates)
+            }
+            do {
+                let (rows, warnings, dates) = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: { worker.cancel() }
+                try Task.checkCancellation()
+                try await prepareCatalog(receiptDates: dates)
+                receipts = rows; receiptWarnings = warnings; receiptReady = true
             } catch { if Task.isCancelled { return }; message = error.localizedDescription }
             scanningReceipts = false
+        }
+    }
+
+    private func prepareCatalog(receiptDates dates: [String: Date]) async throws {
+        while receiptDates != dates {
+            let revision = catalogRevision
+            let plugins = inventory.plugins
+            let overrides = self.overrides, favorites = self.favorites, sort = catalogSort
+            let worker = Task.detached(priority: .utility) {
+                let data = CatalogData(plugins, receiptDates: dates, overrides: overrides, favorites: favorites)
+                return (data, data.indices(sortedBy: sort))
+            }
+            let (data, indices) = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            try Task.checkCancellation()
+            // Keep concurrent edits and inventory refreshes in the rebuilt index.
+            guard revision == catalogRevision else { continue }
+            receiptDates = dates
+            cachedCatalog = CatalogIndex(data, preparedOrder: (sort, indices))
         }
     }
     func showPackage(_ id: String?) {
