@@ -27,10 +27,6 @@ extension Batch {
 }
 
 extension Layout {
-    var standardHostRoots: [String] {
-        libraries.flatMap { library in Format.allCases.map { library.appendingPathComponent($0.directory).path } }
-    }
-
     public func validateHostFolder(_ path: String) throws {
         guard path.hasPrefix("/"), !path.hasSuffix("/"), !path.contains("//"), !path.contains("\0"),
               !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
@@ -41,10 +37,8 @@ extension Layout {
     }
 
     func hostPlugin(_ path: String, roots: [String]) -> Bool {
-        guard let ext = Format.allCases.first(where: { path.lowercased().hasSuffix("." + $0.suffix) }),
-              !Receipts.insideForeignBundle(path), path != store.path, !below(path, store.path) else { return false }
-        return libraries.contains { below(path, $0.appendingPathComponent(ext.directory).path) }
-            || roots.contains { below(path, $0) }
+        matchesPluginPath(path, extraRoots: roots)
+            && !Receipts.insideForeignBundle(path) && path != store.path && !below(path, store.path)
     }
 }
 

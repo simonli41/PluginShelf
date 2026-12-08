@@ -20,7 +20,11 @@ struct LibraryView: View {
         let rows = m.visibleCatalog
         let tokens = filterTokens(in: catalog)
         let ids = m.selected
-        let selected = ids.isEmpty ? [] : rows.filter { ids.contains($0.id) }
+        let selected: [CatalogItem] = if ids.count == 1, let id = ids.first {
+            rows.filter { $0.id == id }
+        } else {
+            ids.isEmpty ? [] : rows.filter { ids.contains($0.id) }
+        }
         GeometryReader { geometry in
             let width = geometry.size.width
             let inspectorWidth = min(272, max(202, width * 0.30))
@@ -307,7 +311,7 @@ struct LibraryView: View {
             Spacer(minLength: 4)
             if !rows.isEmpty {
                 Button(allSelected ? "取消全选" : "全选结果") {
-                    m.selected = allSelected ? [] : Set(rows.map(\.id))
+                    m.selected = allSelected ? [] : Set(rows.lazy.map(\.id))
                 }
                 .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
                 .help(allSelected ? "清除插件库的选择" : "只选择当前筛选结果")

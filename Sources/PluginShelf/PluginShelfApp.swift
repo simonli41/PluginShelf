@@ -1,3 +1,4 @@
+import Combine
 import InstallerShelfWorkflow
 import RackCore
 import SwiftUI
@@ -31,7 +32,9 @@ struct PluginShelfApp: App {
 
     var body: some Scene {
         Window("PluginShelf", id: "main") {
-            MainView(appearance: $appearance).environment(model).environmentObject(installers)
+            ShelfWindow(installers: installers, appearance: $appearance)
+                .equatable()
+                .environment(model).environmentObject(installers)
                 .frame(minWidth: 890, minHeight: 560)
                 .shelfAppearance(appearance)
                 .task { if !model.inventoryReady { model.start() } }
@@ -61,16 +64,43 @@ struct PluginShelfApp: App {
 }
 
 struct MainView: View {
-    @Environment(Model.self) private var m
     @EnvironmentObject private var installers: ShelfModel
-    @Environment(\.shelfColors) private var colors
-    @State private var finder = false
-    @State private var warnings = false
-    @State private var rules = false
     @Binding private var appearance: ShelfAppearance
 
     init(appearance: Binding<ShelfAppearance> = .constant(.system)) {
         _appearance = appearance
+    }
+
+    var body: some View {
+        ShelfWindow(installers: installers, appearance: $appearance)
+            .equatable()
+    }
+}
+
+private struct ShelfWindow: View, Equatable {
+    @Environment(Model.self) private var m
+    @Environment(\.shelfColors) private var colors
+    let installers: ShelfModel
+    private let appearanceValue: ShelfAppearance
+    @State private var finder = false
+    @State private var warnings = false
+    @State private var rules = false
+    @State private var installerPage: ShelfPage
+    @State private var installerBusy: String?
+    @Binding private var appearance: ShelfAppearance
+
+    init(installers: ShelfModel, appearance: Binding<ShelfAppearance>) {
+        self.installers = installers
+        _installerPage = State(initialValue: installers.page)
+        _installerBusy = State(initialValue: installers.busy)
+        _appearance = appearance
+        appearanceValue = appearance.wrappedValue
+    }
+
+    // Installer file-level changes are observed by the installer page. The
+    // window chrome only needs to react to the destination and busy status.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.installers === rhs.installers && lhs.appearanceValue == rhs.appearanceValue
     }
 
     var body: some View {
@@ -82,7 +112,7 @@ struct MainView: View {
             }
             .navigationSplitViewColumnWidth(min: 164, ideal: 198, max: 246)
         } detail: {
-            ShelfPageViewport(page: m.page, installerPage: m.page == .installers ? installers.page : nil,
+            ShelfPageViewport(page: m.page, installerPage: m.page == .installers ? installerPage : nil,
                               model: m, installers: installers, finder: finder, warnings: $warnings)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -96,7 +126,7 @@ struct MainView: View {
                     if m.page == .installers { installers.refresh() } else { m.refresh() }
                 }
                 .help(m.page == .installers ? "刷新管理目录（⌘R）" : "刷新插件库（⌘R）")
-                .disabled(m.page == .installers ? installers.busy != nil : m.busy != nil)
+                .disabled(m.page == .installers ? installerBusy != nil : m.busy != nil)
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -112,6 +142,8 @@ struct MainView: View {
         }
         .shelfType(.body)
         .tint(colors.primary)
+        .onReceive(installers.$page.removeDuplicates()) { installerPage = $0 }
+        .onReceive(installers.$busy.removeDuplicates()) { installerBusy = $0 }
         .onChange(of: m.page) { _, page in if page == .receipts { m.loadReceipts() } }
         .sheet(isPresented: $m.hostPanel) { HostVisibilitySheet().environment(m) }
         .sheet(item: $m.plan) { plan in DeactivationSheet(plan: plan, finder: finder).environment(m) }
@@ -136,7 +168,7 @@ struct MainView: View {
 
             ShelfSidebarNavigation(selected: m.page) { m.page = $0 }
 
-            if let busy = m.page == .installers ? installers.busy : m.busy {
+            if let busy = m.page == .installers ? installerBusy : m.busy {
                 HStack(alignment: .top, spacing: 7) {
                     ProgressView().controlSize(.small)
                     Text(busy).shelfType(.supporting).foregroundStyle(colors.muted)

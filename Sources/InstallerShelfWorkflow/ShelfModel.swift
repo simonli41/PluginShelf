@@ -112,6 +112,33 @@ private struct FileListOrder: Equatable {
     let sort: KeyPathComparator<InstallerFileRow>
 }
 
+private struct VisibleFiles {
+    let order: FileListOrder
+    let query: String
+    let rows: [InstallerFileRow]
+    let ids: [String]
+    let checked: [InstallerItem]
+    let eligibleCount: Int
+
+    init(order: FileListOrder, query: String, rows: [InstallerFileRow]) {
+        self.order = order
+        self.query = query
+        self.rows = rows
+        var ids: [String] = []
+        ids.reserveCapacity(rows.count)
+        var checked: [InstallerItem] = []
+        var eligible = 0
+        for row in rows {
+            ids.append(row.id)
+            if row.isChecked { checked.append(row.item) }
+            if !row.item.isRetained { eligible += 1 }
+        }
+        self.ids = ids
+        self.checked = checked
+        eligibleCount = eligible
+    }
+}
+
 @MainActor
 public final class ShelfModel: ObservableObject {
     @Published public var page: ShelfPage = .inbox {
@@ -157,12 +184,22 @@ public final class ShelfModel: ObservableObject {
     @Published public private(set) var activeRecognition: PluginRecognitionReport?
     private var deeplyInspected: Set<URL> = []
     @Published private var audioResults: [URL: AudioPluginInspection] = [:] {
-        didSet { if orderedFiles?.order.format == .audioPlugins { invalidateFileList() } }
+        didSet {
+            for page in ShelfPage.allCases where orderedFiles[page]?.order.format == .audioPlugins {
+                invalidateFileList(on: page)
+            }
+        }
     }
+    private struct NameClue: Hashable {
+        let name: String
+        let kind: InstallerKind
+        let format: String
+    }
+    private var nameClues: [NameClue: AudioPluginInspection] = [:]
     @Published private var audioWork: [URL: Task<AudioPluginInspection, Never>] = [:]
     @Published public var recognitionReport: PluginRecognitionReport?
-    private var orderedFiles: (order: FileListOrder, rows: [InstallerFileRow])?
-    private var filteredFiles: (order: FileListOrder, query: String, rows: [InstallerFileRow])?
+    private var orderedFiles: [ShelfPage: (order: FileListOrder, rows: [InstallerFileRow])] = [:]
+    private var filteredFiles: [ShelfPage: VisibleFiles] = [:]
     private var scopeCounts: [ShelfScope: Int] = [:]
     private var downloadRows: [String: Int] = [:]
     private var archiveRows: [String: Int] = [:]
@@ -243,22 +280,27 @@ public final class ShelfModel: ObservableObject {
     }
 
     public var visibleItems: [InstallerItem] { visibleRows.map(\.item) }
+    public var visibleRows: [InstallerFileRow] { visibleFiles.rows }
+    public var visibleFileIDs: [String] { visibleFiles.ids }
+    public var visibleCheckedCount: Int { visibleFiles.checked.count }
+    public var visibleEligibleCount: Int { visibleFiles.eligibleCount }
 
-    public var visibleRows: [InstallerFileRow] {
+    private var visibleFiles: VisibleFiles {
         let order = FileListOrder(page: page, scope: scope, format: format, sort: fileSort)
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let filteredFiles, filteredFiles.order == order, filteredFiles.query == search { return filteredFiles.rows }
+        if let cached = filteredFiles[page], cached.order == order, cached.query == search { return cached }
         let ordered = fileRows(for: order)
         let visible = search.isEmpty ? ordered : ordered.filter { row in
             row.item.name.localizedStandardContains(search)
                 || row.item.origin?.originalName.localizedStandardContains(search) == true
         }
-        filteredFiles = (order, search, visible)
-        return visible
+        let filtered = VisibleFiles(order: order, query: search, rows: visible)
+        filteredFiles[page] = filtered
+        return filtered
     }
 
     private func fileRows(for order: FileListOrder) -> [InstallerFileRow] {
-        if let orderedFiles, orderedFiles.order == order { return orderedFiles.rows }
+        if let cached = orderedFiles[order.page], cached.order == order { return cached.rows }
         let items = (page == .archive ? snapshot?.archived : snapshot?.downloads) ?? []
         let usesSize = fileSort.keyPath == \InstallerFileRow.item.bytes
         let rows = items.filter { item in
@@ -274,29 +316,33 @@ public final class ShelfModel: ObservableObject {
             let names = lhs.item.name.localizedStandardCompare(rhs.item.name)
             return names == .orderedSame ? lhs.id < rhs.id : names == .orderedAscending
         }
-        orderedFiles = (order, rows)
+        orderedFiles[order.page] = (order, rows)
         return rows
     }
 
     public var checkedItems: [InstallerItem] {
-        page == .inbox ? visibleRows.filter(\.isChecked).map(\.item) : []
+        page == .inbox ? visibleFiles.checked : []
     }
 
     private func updateCheckmarks(forAudioPlugins audio: Bool) {
-        guard let cached = orderedFiles, cached.order.page == .inbox,
-              (cached.order.format == .audioPlugins) == audio else { return }
+        guard let cached = orderedFiles[.inbox], (cached.order.format == .audioPlugins) == audio else { return }
         guard cached.order.format == format, cached.order.sort.keyPath != \InstallerFileRow.checkRank else {
-            invalidateFileList()
+            invalidateFileList(on: .inbox)
             return
         }
         // The file order is still valid for every column except the checkbox column.
-        orderedFiles = (cached.order, cached.rows.map { InstallerFileRow(item: $0.item, isChecked: isChecked($0.item)) })
-        filteredFiles = nil
+        orderedFiles[.inbox] = (cached.order, cached.rows.map { InstallerFileRow(item: $0.item, isChecked: isChecked($0.item)) })
+        filteredFiles[.inbox] = nil
     }
 
     private func invalidateFileList() {
-        orderedFiles = nil
-        filteredFiles = nil
+        orderedFiles.removeAll()
+        filteredFiles.removeAll()
+    }
+
+    private func invalidateFileList(on page: ShelfPage) {
+        orderedFiles[page] = nil
+        filteredFiles[page] = nil
     }
 
     private func indexSnapshot() {
@@ -462,7 +508,14 @@ public final class ShelfModel: ObservableObject {
     }
 
     public func audioResult(_ item: InstallerItem, on page: ShelfPage) -> AudioPluginInspection {
-        audioResults[itemURL(item, on: page)] ?? .initial(for: item)
+        if let inspected = audioResults[itemURL(item, on: page)] { return inspected }
+        let key = NameClue(name: item.name, kind: item.kind, format: item.format)
+        if let cached = nameClues[key] { return cached }
+        let result = AudioPluginInspection.initial(for: item)
+        // Only filename clues are retained here. Contents always use the checked file revision.
+        if nameClues.count == 2_048 { nameClues.removeAll(keepingCapacity: true) }
+        nameClues[key] = result
+        return result
     }
 
     public func isCheckingAudio(_ item: InstallerItem, on page: ShelfPage) -> Bool {

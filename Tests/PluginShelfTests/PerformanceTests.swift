@@ -173,6 +173,22 @@ func performanceCatalog() throws {
         model.inventory.plugins = fixture
         return model.catalog.count
     }
+
+    let name = "Repeated Product"
+    var known = CatalogMetadata(name: name, format: .au, info: ["CFBundleVendor": "Fixture Audio"],
+                                module: [:], fileCreated: nil)
+    known.kind = .effect
+    let unknown = CatalogMetadata(name: name, format: .vst3, info: ["CFBundleVendor": "Fixture Audio"],
+                                  module: [:], fileCreated: nil)
+    let repeated = (0..<3_600).map { index in
+        let isKnown = index.isMultiple(of: 3)
+        return Plugin(path: "/Repeated/\(index)", name: name, format: isKnown ? .au : .vst3,
+                      scope: "当前用户", version: "1.0", bundleID: "test.repeated.\(index)",
+                      modified: .distantPast, link: false, metadata: isKnown ? known : unknown)
+    }
+    PerformanceProbe.sample("catalog.repeated-product.3600", count: 5, warmup: 1) { _ in
+        CatalogData(repeated, receiptDates: [:], overrides: [:], favorites: []).items.filter { $0.kind == .effect }.count
+    }
 }
 
 @Test(.enabled(if: PerformanceProbe.enabled))
@@ -287,7 +303,8 @@ func performanceWindow() async throws {
     model.inventoryReady = true
     model.receiptReady = true
     f.defaults.set(true, forKey: "shelfInspector")
-    let host = NSHostingView(rootView: MainView().environment(model).environmentObject(ShelfModel(store: f.store))
+    let installers = ShelfModel(store: f.store)
+    let host = NSHostingView(rootView: MainView().environment(model).environmentObject(installers)
         .defaultAppStorage(f.defaults).environment(\.locale, Locale(identifier: "zh_CN")))
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 720),
                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -307,6 +324,9 @@ func performanceWindow() async throws {
     try await PerformanceProbe.sampleWindow("window.scroll.3600", in: window) { step in table.scrollRowToVisible((step * 51) % table.numberOfRows) }
     try #require(table.numberOfRows == 3_600)
     try await PerformanceProbe.sampleWindow("window.receipt-progress.3600", in: window) { step in model.receiptProgress = "fixture \(step)" }
+    try await PerformanceProbe.sampleWindow("window.inactive-installer-update.3600", in: window) { step in
+        installers.selectedItemID = "fixture \(step)"
+    }
 }
 
 @MainActor @Test(.enabled(if: PerformanceProbe.enabled && PerformanceProbe.includeWindow))

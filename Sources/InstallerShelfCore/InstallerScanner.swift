@@ -148,16 +148,20 @@ enum InstallerScanner {
     }
 
     private struct PendingDownloads {
-        var count = 0
+        private(set) var count = 0
+        private var temporaryNames: Set<String> = []
         private var bases: Set<String> = []
 
         init(_ names: some Sequence<String>) {
-            for name in names where temporaryExtensions.contains(suffix(of: name)) {
+            for name in names {
+                let extensionName = suffix(of: name)
+                guard temporaryExtensions.contains(extensionName) else { continue }
                 count += 1
+                temporaryNames.insert(name)
                 let stem = ((name as NSString).deletingPathExtension as NSString)
                 bases.insert(stem.lowercased)
                 // Firefox may add a random component before the .part suffix.
-                if suffix(of: name) == "part",
+                if extensionName == "part",
                    !stem.pathExtension.isEmpty,
                    ["dmg", "pkg", "mpkg", "zip", "rar", "7z", "xip", "iso"].contains(suffix(of: stem.deletingPathExtension)) {
                     bases.insert(stem.deletingPathExtension.lowercased())
@@ -166,7 +170,7 @@ enum InstallerScanner {
         }
 
         func matches(_ name: String) -> Bool {
-            temporaryExtensions.contains(suffix(of: name)) || bases.contains(name.lowercased())
+            temporaryNames.contains(name) || (!bases.isEmpty && bases.contains(name.lowercased()))
         }
     }
 }

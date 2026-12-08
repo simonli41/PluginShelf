@@ -1,6 +1,5 @@
 import CArchive
 import Darwin
-import Dispatch
 import Foundation
 
 enum NativeArchiveInstaller {
@@ -30,20 +29,7 @@ enum NativeArchiveInstaller {
         }
 
         guard archive_read_support_filter_none(reader) == ARCHIVE_OK,
-              register(format, with: reader),
-              archive_read_set_seek_callback(reader, { _, context, displacement, whence in
-                  guard let context else { return Int64(ARCHIVE_FATAL) }
-                  return Unmanaged<ArchiveInput>.fromOpaque(context).takeUnretainedValue().seek(displacement, whence: whence)
-              }) == ARCHIVE_OK else { return false }
-
-        let context = Unmanaged.passUnretained(input).toOpaque()
-        guard archive_read_open2(reader, context, nil, { _, context, buffer in
-            guard let context, let buffer else { return -1 }
-            return Unmanaged<ArchiveInput>.fromOpaque(context).takeUnretainedValue().read(into: buffer)
-        }, { _, context, count in
-            guard let context else { return 0 }
-            return Unmanaged<ArchiveInput>.fromOpaque(context).takeUnretainedValue().skip(count)
-        }, nil) == ARCHIVE_OK else { return false }
+              register(format, with: reader), input.open(reader) else { return false }
 
         for _ in 0..<20_000 {
             guard input.hasTime else { return false }
@@ -75,28 +61,53 @@ enum NativeArchiveInstaller {
     }
 }
 
-private final class ArchiveInput {
+final class ArchiveInput {
     private static let chunkSize = 32 * 1_024
     private let file: FileHandle
     private let size: Int64
+    private let prefix: Data
     private let buffer = UnsafeMutableRawPointer.allocate(byteCount: chunkSize, alignment: 16)
-    private let deadline = DispatchTime.now() + .milliseconds(500)
+    private let deadline: ContinuousClock.Instant
     private var remaining = 16 * 1_024 * 1_024
     private var position: Int64 = 0
 
-    init(file: FileHandle, size: Int64) {
+    init(file: FileHandle, size: Int64, prefix: Data = Data(), deadline: ContinuousClock.Instant = .now + .milliseconds(500)) {
         self.file = file
         self.size = size
+        self.prefix = prefix
+        self.deadline = deadline
     }
 
     deinit { buffer.deallocate() }
 
-    var hasTime: Bool { DispatchTime.now() < deadline }
+    var hasTime: Bool { !Task.isCancelled && ContinuousClock.now < deadline }
 
-    func read(into returnedBuffer: UnsafeMutablePointer<UnsafeRawPointer?>) -> Int {
+    func open(_ reader: OpaquePointer) -> Bool {
+        guard archive_read_set_seek_callback(reader, { _, context, displacement, whence in
+            guard let context else { return Int64(ARCHIVE_FATAL) }
+            return Unmanaged<ArchiveInput>.fromOpaque(context).takeUnretainedValue().seek(displacement, whence: whence)
+        }) == ARCHIVE_OK else { return false }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        return archive_read_open2(reader, context, nil, { _, context, destination in
+            guard let context, let destination else { return -1 }
+            return Unmanaged<ArchiveInput>.fromOpaque(context).takeUnretainedValue().read(into: destination)
+        }, { _, context, count in
+            guard let context else { return 0 }
+            return Unmanaged<ArchiveInput>.fromOpaque(context).takeUnretainedValue().skip(count)
+        }, nil) == ARCHIVE_OK
+    }
+
+    private func read(into returnedBuffer: UnsafeMutablePointer<UnsafeRawPointer?>) -> Int {
         guard hasTime, remaining > 0 else { return -1 }
         let count = min(Self.chunkSize, remaining, Int(size - position))
-        let received = pread(file.fileDescriptor, buffer, count, position)
+        let received: Int
+        if position < prefix.count {
+            let start = Int(position)
+            received = min(count, prefix.count - start)
+            prefix.copyBytes(to: buffer.assumingMemoryBound(to: UInt8.self), from: start..<(start + received))
+        } else {
+            received = pread(file.fileDescriptor, buffer, count, position)
+        }
         if received > 0 {
             returnedBuffer.pointee = UnsafeRawPointer(buffer)
             position += Int64(received)
@@ -105,14 +116,14 @@ private final class ArchiveInput {
         return received
     }
 
-    func skip(_ count: Int64) -> Int64 {
+    private func skip(_ count: Int64) -> Int64 {
         guard count > 0, hasTime else { return 0 }
         let skipped = min(count, size - position)
         position += skipped
         return skipped
     }
 
-    func seek(_ displacement: Int64, whence: Int32) -> Int64 {
+    private func seek(_ displacement: Int64, whence: Int32) -> Int64 {
         guard hasTime else { return Int64(ARCHIVE_FATAL) }
         let start: Int64
         switch whence {

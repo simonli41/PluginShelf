@@ -1,6 +1,6 @@
 import Combine
 import Foundation
-import InstallerShelfCore
+@testable import InstallerShelfCore
 import InstallerShelfWorkflow
 import Testing
 
@@ -45,6 +45,10 @@ private func plist(_ values: [String: Any]) throws -> String {
     let component = try buildPackage(f, name: "Edition 4.pkg", files: [
         "Library/Audio/Plug-Ins/VST3/Delay.vst3/Contents/MacOS/Delay",
         "Library/Application Support/Avid/Audio/Plug-Ins/Delay.aaxplugin/Contents/MacOS/Delay"])
+    let handle = try FileHandle(forReadingFrom: component)
+    defer { try? handle.close() }
+    let flat = try #require(PackageArchiveMetadata.read(handle, deadline: .now + .seconds(2), normalize: { $0 }))
+    #expect(flat.members.keys.contains("PackageInfo") && flat.members.keys.contains("Bom"))
     let distribution = f.downloads.appendingPathComponent("Bundle.pkg")
     try runTool("/usr/bin/productbuild", ["--package", component.path, distribution.path])
     try runTool("/usr/bin/zip", ["-q", f.downloads.appendingPathComponent("Delivery.zip").path, component.lastPathComponent], in: f.downloads)
@@ -68,6 +72,18 @@ private func plist(_ values: [String: Any]) throws -> String {
     #expect(try await inspect(f, "Target.pkg").formats == ["VST3"])
     _ = try buildPackage(f, name: "Audio Editor.pkg", files: ["Applications/Editor.app/Contents/MacOS/Editor", "Media/Loop.wav"])
     #expect(try await inspect(f, "Audio Editor.pkg").verdict == .notFound)
+}
+
+@Test func nativePackageReaderBoundsDeclaredTableSize() throws {
+    let fixture = try ShelfFixture()
+    let package = try buildPackage(fixture, name: "Oversize table.pkg", files: ["Content.txt"])
+    let writer = try FileHandle(forWritingTo: package)
+    try writer.seek(toOffset: 16)
+    try writer.write(contentsOf: Data(repeating: 255, count: 8))
+    try writer.close()
+    let reader = try FileHandle(forReadingFrom: package)
+    defer { try? reader.close() }
+    #expect(PackageArchiveMetadata.read(reader, deadline: .now + .seconds(2), normalize: { $0 }) == nil)
 }
 
 @Test func archiveAndBundleMetadataSeparatesAudioExtensionsFromOtherPlugInsAndSamples() async throws {

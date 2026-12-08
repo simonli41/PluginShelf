@@ -33,7 +33,7 @@ private final class AudioContentScan {
     private var entriesLeft = 12_000
     private var containersLeft = 12
     private var membersLeft = 12
-    private let plistLimit = 512 * 1024
+    private let plistLimit = PackageArchiveMetadata.plistLimit
     private let includingDiskImages: Bool
     private var embeddedBytesLeft: Int
     private var mountsLeft = 2
@@ -69,7 +69,9 @@ private final class AudioContentScan {
                 } else { evidence.unresolved("部分插件描述文件无法读取。") }
             } else if suffix == "pkg" || suffix == "mpkg" {
                 evidence.hint(from: name)
-                if allowContainer() { inspectPackage(at: url, source: source) }
+                if allowContainer() {
+                    inspectPackage(at: url, source: source, file: try? parent.openRegularFile(name, matching: info))
+                }
             } else if let format = CompressedInstallerFormat(rawValue: suffix) {
                 if allowContainer() { inspectArchive(format, name: name, info: info, parent: parent, url: url, source: source) }
             } else if ["dmg", "iso"].contains(suffix) {
@@ -101,16 +103,21 @@ private final class AudioContentScan {
         return true
     }
 
-    private func inspectPackage(at url: URL, source: String) {
-        let toc = InspectionCommand.output("/usr/bin/bsdtar", ["-tf", url.path], limit: 256 * 1024, deadline: deadline)
+    private func inspectPackage(at url: URL, source: String, file: FileHandle?) {
+        let metadata = file.flatMap { PackageArchiveMetadata.read($0, deadline: deadline, normalize: Self.packageMemberPath) }
+        let toc = metadata?.paths ?? InspectionCommand.output("/usr/bin/bsdtar", ["-tf", url.path], limit: 256 * 1024, deadline: deadline)
             .flatMap { String(data: $0, encoding: .utf8) }?.split(separator: "\n").map(String.init) ?? []
+        func packageMember(_ member: String, limit: Int) -> Data? {
+            if let metadata { return metadata.members[member] }
+            return memberData(member, in: url, limit: limit)
+        }
         let entries = Dictionary(toc.map { (Self.packageMemberPath($0), $0) }, uniquingKeysWith: { first, _ in first })
         let manifests = entries.keys.filter { ($0 as NSString).lastPathComponent == "PackageInfo" && AudioEvidence.components($0) != nil }.sorted()
         if manifests.isEmpty { evidence.unresolved("安装包的目标位置或脚本信息无法确认。") }
         var installRoot: [String] = []
         var checkedComponents = 0
         for manifest in manifests.prefix(12) {
-            guard let member = entries[manifest], let xml = memberData(member, in: url, limit: plistLimit),
+            guard let member = entries[manifest], let xml = packageMember(member, limit: plistLimit),
                   let doc = try? XMLDocument(data: xml, options: .nodeLoadExternalEntitiesNever),
                   let package = doc.rootElement() else { continue }
             if let identifier = package.attribute(forName: "identifier")?.stringValue, identifier.utf8.count <= 255 {
@@ -122,7 +129,7 @@ private final class AudioContentScan {
             // Each component's regular-file BOM belongs to its own install location.
             let prefix = (manifest as NSString).deletingLastPathComponent
             let bom = (prefix.isEmpty ? "" : prefix + "/") + "Bom"
-            if let member = entries[bom], let data = memberData(member, in: url, limit: 2 * 1024 * 1024),
+            if let member = entries[bom], let data = packageMember(member, limit: PackageArchiveMetadata.bomLimit),
                let files = regularFiles(inBOM: data) {
                 inspectPayload(files, root: root, source: source)
                 checkedComponents += 1
@@ -262,7 +269,14 @@ private final class AudioContentScan {
             guard memberData(member, in: archive, limit: Int(size), destination: file) != nil,
                   try file.offset() == UInt64(size) else { evidence.unresolved("部分内嵌文件无法读取。"); return }
             if suffix == "dmg" || suffix == "iso" { inspectImage(at: temporary, prefix: [displayPath]) }
-            else { inspectPackage(at: temporary, source: displayPath + " › ") }
+            else {
+                let name = temporary.lastPathComponent
+                let readHandle: FileHandle? = (try? DiskDirectory(folder)).flatMap { directory in
+                    guard let info = try? directory.info(name) else { return nil }
+                    return try? directory.openRegularFile(name, matching: info)
+                }
+                inspectPackage(at: temporary, source: displayPath + " › ", file: readHandle)
+            }
         } catch { evidence.unresolved("无法读取内嵌安装文件。") }
     }
 

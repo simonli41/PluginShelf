@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <sys/types.h>
+#include <zlib.h>
 
 /* The macOS SDK exports libarchive but omits its C headers.
  * These declarations cover the public reader API used by InstallerShelf. */
@@ -24,10 +25,12 @@ int archive_read_support_filter_none(struct archive *);
 int archive_read_support_format_rar(struct archive *);
 int archive_read_support_format_rar5(struct archive *);
 int archive_read_support_format_7zip(struct archive *);
+int archive_read_support_format_xar(struct archive *);
 int archive_read_set_seek_callback(struct archive *, ShelfArchiveSeek *);
 int archive_read_open2(struct archive *, void *, ShelfArchiveLifecycle *,
                        ShelfArchiveRead *, ShelfArchiveSkip *, ShelfArchiveLifecycle *);
 int archive_read_next_header(struct archive *, struct archive_entry **);
+ssize_t archive_read_data(struct archive *, void *, size_t);
 int archive_read_free(struct archive *);
 
 int archive_entry_is_encrypted(struct archive_entry *);

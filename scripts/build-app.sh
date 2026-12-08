@@ -21,6 +21,7 @@ for arch in "${architectures[@]}"; do
     triple="$arch-apple-macosx$MACOSX_DEPLOYMENT_TARGET"
     # Keep the SDK used for linking distinct from the deployment target.
     build_flags=(--build-system native --scratch-path "$scratch_path" --triple "$triple" --sdk "$sdk_path"
+        -Xswiftc -Osize
         -Xlinker -platform_version -Xlinker macos -Xlinker "$MACOSX_DEPLOYMENT_TARGET" -Xlinker "$sdk_version")
     if (( ${sdk_version%%.*} >= 27 )); then
         build_flags+=(-Xswiftc -D -Xswiftc SHELF_MACOS27_SDK)

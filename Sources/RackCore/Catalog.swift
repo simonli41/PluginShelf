@@ -156,7 +156,8 @@ public struct CatalogItem: Identifiable, Equatable, Sendable {
 public struct CatalogQuery {
     private struct Term {
         enum Target {
-            case all, vendor, vendorAlias(String), kind, format, version, family, path, identifier
+            case all, vendor, vendorAlias(String), kind(Set<PluginKind>), format(Set<Format>)
+            case version, family, path, identifier
             case date(DateInterval?, ComparisonResult)
         }
 
@@ -170,8 +171,12 @@ public struct CatalogQuery {
             switch field {
             case "vendor", "厂家", "厂商":
                 target = VendorCatalog.recognizedName(value).map(Target.vendorAlias) ?? .vendor
-            case "type", "类型": target = .kind
-            case "format", "格式": target = .format
+            case "type", "类型":
+                target = .kind(Set(PluginKind.allCases.filter { kind in
+                    folded(kind.rawValue).contains(value) || kind.synonyms.contains { folded($0).contains(value) }
+                }))
+            case "format", "格式":
+                target = .format(Set(Format.allCases.filter { folded($0.rawValue).contains(value) }))
             case "version", "版本": target = .version
             case "family", "产品": target = .family
             case "path", "路径": target = .path
@@ -192,8 +197,8 @@ public struct CatalogQuery {
             switch target {
             case .vendor: return contains(item.vendor)
             case .vendorAlias(let name): return item.canonicalVendor == name
-            case .kind: return contains(item.kind.rawValue) || item.kind.synonyms.contains(where: contains)
-            case .format: return contains(plugin.format.rawValue)
+            case .kind(let kinds): return kinds.contains(item.kind)
+            case .format(let formats): return formats.contains(plugin.format)
             case .version: return contains(plugin.version) || contains(item.variant ?? "")
             case .family: return contains(item.family)
             case .path: return contains(plugin.path)

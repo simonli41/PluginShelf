@@ -41,7 +41,9 @@ public struct Vault: Sendable {
     init(_ layout: Layout, registry: HostExtensionRegistry? = nil, authorize: @escaping BatchMoveAuthorization.Runner) {
         self.layout = layout
         self.authorize = authorize
-        self.registry = registry ?? (layout.libraries.map(\.path) == Layout().libraries.map(\.path) ? .system : .empty)
+        let systemLibraries = layout.libraries[1].path == "/Library"
+            && layout.libraries[0].path == FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library").path
+        self.registry = registry ?? (systemLibraries ? .system : .empty)
     }
     private var fm: FileManager { .default }
     private var batches: URL { layout.store.appendingPathComponent("Batches") }

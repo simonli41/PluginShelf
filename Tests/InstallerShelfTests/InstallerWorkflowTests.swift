@@ -93,4 +93,15 @@ private func waitForWork(_ model: ShelfModel) async throws {
     model.fileSort.order = .forward
     #expect(model.visibleItems.first?.id == item.id && model.selectedItemID == item.id)
     #expect(!model.checkedItems.contains { $0.id == item.id })
+
+    model.order = .name
+    #expect(model.visibleFileIDs == ["Folder", "Kit 2.pkg", "Kit 10.pkg"])
+    #expect(model.visibleCheckedCount == 2 && model.visibleEligibleCount == 3)
+    model.page = .archive
+    #expect(model.visibleFileIDs.isEmpty && model.visibleCheckedCount == 0)
+    model.setChecked(true, for: item)
+    model.page = .inbox
+    model.query = "Kit"
+    #expect(model.visibleFileIDs == ["Kit 2.pkg", "Kit 10.pkg"])
+    #expect(model.visibleCheckedCount == 2 && model.visibleEligibleCount == 2)
 }

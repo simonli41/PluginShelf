@@ -183,10 +183,12 @@ public struct Receipts: Sendable {
         !id.lowercased().hasPrefix("com.apple.") && id.contains(".") && !id.hasPrefix(".") &&
         id.range(of: "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$", options: .regularExpression) != nil
     }
+    private static let foreignBundleExtensions = Set(
+        ["app", "framework", "bundle", "appex", "plugin", "kext"] + Format.allCases.map(\.suffix)
+    )
     static func insideForeignBundle(_ path: String) -> Bool {
-        let markers = ["app", "framework", "bundle", "appex", "plugin", "kext"] + Format.allCases.map(\.suffix)
         return URL(fileURLWithPath: path).deletingLastPathComponent().pathComponents.contains {
-            markers.contains(($0 as NSString).pathExtension.lowercased())
+            foreignBundleExtensions.contains(($0 as NSString).pathExtension.lowercased())
         }
     }
     public func details(_ receipt: Receipt, layout: Layout) throws -> PackageDetails {
@@ -213,19 +215,51 @@ public struct Receipts: Sendable {
             } catch { result.retained.append("缺失或不可访问  " + key) }
         }
         let rootPaths = Set(receipt.plugins)
-        let installed = scan(layout).plugins
-        let identifiers = Set(installed.filter { rootPaths.contains($0.path) }.map(\.bundleID))
-        for id in identifiers where Self.validPreferenceID(id) {
-            let file = layout.libraries[0].appendingPathComponent("Preferences/" + id + ".plist")
-            guard !seen.contains(file.path), let node = try? Identity.read(file.path), node.isFile else { continue }
-            if installed.contains(where: { $0.bundleID == id && !rootPaths.contains($0.path) }) {
-                result.retained.append("其他在装插件使用此偏好标识  " + file.path)
-            } else {
-                result.candidates.append(try Candidate(file.path, role: .preference, receipt: receipt.id))
+        let checkPreferenceOwners = try rootPaths.contains { path in
+            try Task.checkCancellation()
+            return needsPreferenceOwnershipScan(path, layout: layout, excluding: seen)
+        }
+        if checkPreferenceOwners {
+            let installed = scan(layout).plugins
+            let identifiers = Set(installed.lazy.filter { rootPaths.contains($0.path) }.map(\.bundleID))
+            let otherIdentifiers = Set(installed.lazy.filter { !rootPaths.contains($0.path) }.map(\.bundleID))
+            for id in identifiers {
+                guard let file = preferenceFile(for: id, layout: layout, excluding: seen),
+                      let node = try? Identity.read(file.path), node.isFile else { continue }
+                if otherIdentifiers.contains(id) {
+                    result.retained.append("其他在装插件使用此偏好标识  " + file.path)
+                } else {
+                    result.candidates.append(try Candidate(file.path, role: .preference, receipt: receipt.id))
+                }
             }
         }
         result.candidates.sort { $0.path < $1.path }
         return result
+    }
+
+    private func preferenceFile(for id: String, layout: Layout, excluding seen: Set<String>) -> URL? {
+        guard Self.validPreferenceID(id) else { return nil }
+        let file = layout.libraries[0].appendingPathComponent("Preferences/" + id + ".plist", isDirectory: false)
+        return seen.contains(file.path) ? nil : file
+    }
+
+    private func needsPreferenceOwnershipScan(_ path: String, layout: Layout, excluding seen: Set<String>) -> Bool {
+        guard layout.format(at: path) != nil else { return false }
+        do {
+            guard try Identity.read(path).isDirectory else { return false }
+            let bundle = URL(fileURLWithPath: path, isDirectory: true)
+            // The same no-follow read as scan() also rejects linked metadata folders.
+            guard let info = plist(bundle.appendingPathComponent("Contents/Info.plist", isDirectory: false)) else {
+                return true
+            }
+            guard let id = info["CFBundleIdentifier"] as? String,
+                  let file = preferenceFile(for: id, layout: layout, excluding: seen) else { return false }
+            return try Identity.read(file.path).isFile
+        } catch let error as POSIXError where error.code == .ENOENT || error.code == .ENOTDIR {
+            return false
+        } catch {
+            return true
+        }
     }
 }
 

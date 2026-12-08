@@ -130,6 +130,7 @@ struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable wher
     final class Coordinator: NSObject, NSTableViewDelegate, NSTableViewDataSource {
         private var source: ShelfNativeTable
         private var rowFill: CGColor
+        private var textInk: TableInk
         private var rowIndices: [String: Int] = [:]
         private var applying = false
         private var imageCache: [String: NSImage] = [:]
@@ -140,6 +141,7 @@ struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable wher
         init(_ source: ShelfNativeTable) {
             self.source = source
             rowFill = NSColor(source.colors.rowSelection).cgColor
+            textInk = TableInk(colors: source.colors)
         }
 
         func update(_ next: ShelfNativeTable, in table: NSTableView) {
@@ -156,9 +158,10 @@ struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable wher
             }
             if colorsChanged {
                 rowFill = NSColor(next.colors.rowSelection).cgColor
+                textInk = TableInk(colors: next.colors)
                 table.gridColor = NSColor(next.colors.divider).withAlphaComponent(0.58)
             }
-            table.isEnabled = next.enabled
+            if table.isEnabled != next.enabled { table.isEnabled = next.enabled }
             let columnsChanged = updateColumns(table)
             if rowsChanged || colorsChanged || protectsChanged || columnsChanged { table.reloadData() }
             if motionChanged {
@@ -170,20 +173,23 @@ struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable wher
             let current = IndexSet(next.selection.compactMap { rowIndices[$0] })
             if table.selectedRowIndexes != current { table.selectRowIndexes(current, byExtendingSelection: false) }
 
-            if let column = next.columns.first(where: { $0.sort.keyPath == next.sort.keyPath }) {
-                let descriptor = NSSortDescriptor(key: column.id, ascending: next.sort.order == .forward)
-                if table.sortDescriptors != [descriptor] { table.sortDescriptors = [descriptor] }
-            } else if !table.sortDescriptors.isEmpty {
+            let descriptors = table.sortDescriptors
+            let sort = next.sort
+            if let column = next.columns.first(where: { $0.sort.keyPath == sort.keyPath }) {
+                let ascending = sort.order == .forward
+                if descriptors.count != 1 || descriptors.first?.key != column.id || descriptors.first?.ascending != ascending {
+                    table.sortDescriptors = [NSSortDescriptor(key: column.id, ascending: ascending)]
+                }
+            } else if !descriptors.isEmpty {
                 table.sortDescriptors = []
             }
         }
 
         private func updateColumns(_ table: NSTableView) -> Bool {
-            let proposed = source.columns.map(\.id)
-            let rebuilt = columnIDs != proposed
+            let rebuilt = !columnIDs.elementsEqual(source.columns.lazy.map(\.id))
             if rebuilt {
                 for column in table.tableColumns { table.removeTableColumn(column) }
-                columnIDs = proposed
+                columnIDs = source.columns.map(\.id)
                 columnPositions = Dictionary(uniqueKeysWithValues: source.columns.enumerated().map { ($0.element.id, $0.offset) })
                 columnWidths = Dictionary(uniqueKeysWithValues: source.columns.map { ($0.id, $0.width) })
                 for column in source.columns {
@@ -229,7 +235,7 @@ struct ShelfNativeTable<Row: Identifiable & Equatable>: NSViewRepresentable wher
                 imageCache[symbol.name] = image
                 return image
             }
-            cell.configure(style, icon: icon, colors: source.colors)
+            cell.configure(style, icon: icon, ink: textInk)
             return cell
         }
 
@@ -330,12 +336,26 @@ private final class HighlightRow: NSTableRowView {
     }
 }
 
+private struct TableInk {
+    let primary: NSColor
+    let secondary: NSColor
+    let selected: NSColor
+
+    init(colors: ShelfColors) {
+        primary = NSColor(colors.ink)
+        secondary = NSColor(colors.muted)
+        selected = NSColor(colors.onRowSelection)
+    }
+}
+
 private final class TextCell: NSTableCellView {
     private let value = NSTextField(labelWithString: "")
     private var caption: NSTextField?
     private var badge: NSView?
     private var symbol: NSImageView?
-    private var colors = ShelfColors(dark: false, contrast: false, showBorders: false)
+    private var ink: TableInk?
+    private var badgeInk: Color?
+    private var badgeFill: Color?
     private var secondary = false
 
     override init(frame: NSRect) {
@@ -349,40 +369,71 @@ private final class TextCell: NSTableCellView {
     required init?(coder: NSCoder) { nil }
 
     override var backgroundStyle: NSView.BackgroundStyle {
-        didSet { updateInk() }
+        didSet { if backgroundStyle != oldValue { updateInk() } }
     }
 
-    func configure(_ content: ShelfTableCellContent, icon: NSImage?, colors: ShelfColors) {
-        self.colors = colors
+    func configure(_ content: ShelfTableCellContent, icon: NSImage?, ink: TableInk) {
+        self.ink = ink
         secondary = content.secondary
-        if value.stringValue != content.title { value.stringValue = content.title }
+        var geometryChanged = false
+        if value.stringValue != content.title {
+            value.stringValue = content.title
+            geometryChanged = true
+        }
         let font = content.style.font
-        if value.font != font { value.font = font }
+        if value.font != font {
+            value.font = font
+            geometryChanged = true
+        }
         if let subtitle = content.subtitle {
+            if caption == nil { geometryChanged = true }
             let label = caption ?? addCaption()
-            label.stringValue = subtitle
-            label.isHidden = false
-        } else {
-            caption?.isHidden = true
+            if label.stringValue != subtitle {
+                label.stringValue = subtitle
+                geometryChanged = true
+            }
+            if label.isHidden {
+                label.isHidden = false
+                geometryChanged = true
+            }
+        } else if let caption, !caption.isHidden {
+            caption.isHidden = true
+            geometryChanged = true
         }
         if let icon, let badgeColors = content.icon {
+            if symbol == nil { geometryChanged = true }
             let image = symbol ?? addBadge()
-            image.image = icon
-            image.contentTintColor = NSColor(badgeColors.ink)
-            badge?.layer?.backgroundColor = NSColor(badgeColors.fill).cgColor
-            badge?.isHidden = false
-        } else {
-            badge?.isHidden = true
+            if image.image !== icon { image.image = icon }
+            if badgeInk != badgeColors.ink {
+                image.contentTintColor = NSColor(badgeColors.ink)
+                badgeInk = badgeColors.ink
+            }
+            if badgeFill != badgeColors.fill {
+                badge?.layer?.backgroundColor = NSColor(badgeColors.fill).cgColor
+                badgeFill = badgeColors.fill
+            }
+            if let badge, badge.isHidden {
+                badge.isHidden = false
+                geometryChanged = true
+            }
+        } else if let badge, !badge.isHidden {
+            badge.isHidden = true
+            geometryChanged = true
         }
-        toolTip = content.tooltip
+        if toolTip != content.tooltip { toolTip = content.tooltip }
         updateInk()
-        needsLayout = true
+        if geometryChanged { needsLayout = true }
     }
 
     private func updateInk() {
+        guard let ink else { return }
         let selected = backgroundStyle == .emphasized
-        value.textColor = NSColor(colors.rowInk(selected: selected, secondary: secondary))
-        caption?.textColor = NSColor(colors.rowInk(selected: selected, secondary: true))
+        let titleInk = selected ? ink.selected : secondary ? ink.secondary : ink.primary
+        if value.textColor != titleInk { value.textColor = titleInk }
+        if let caption {
+            let captionInk = selected ? ink.selected : ink.secondary
+            if caption.textColor != captionInk { caption.textColor = captionInk }
+        }
     }
 
     private func addCaption() -> NSTextField {
@@ -414,8 +465,12 @@ private final class TextCell: NSTableCellView {
         let padding: CGFloat = 4
         let gap = badge?.isHidden == false ? 34.0 : 0
         if let badge, !badge.isHidden {
-            badge.frame = NSRect(x: padding, y: (bounds.height - 26) / 2, width: 26, height: 26)
-            symbol?.frame = badge.bounds.insetBy(dx: 6, dy: 6)
+            let frame = NSRect(x: padding, y: (bounds.height - 26) / 2, width: 26, height: 26)
+            if badge.frame != frame { badge.frame = frame }
+            if let symbol {
+                let frame = badge.bounds.insetBy(dx: 6, dy: 6)
+                if symbol.frame != frame { symbol.frame = frame }
+            }
         }
         let start = padding + gap
         let width = max(0, bounds.width - start - padding)
@@ -437,6 +492,7 @@ private final class TextCell: NSTableCellView {
         let top = center - inkCenter + label.firstBaselineOffsetFromTop
         let scale = window?.backingScaleFactor ?? 1
         let y = ((top - height) * scale).rounded() / scale
-        label.frame = NSRect(x: x, y: y, width: width, height: height)
+        let frame = NSRect(x: x, y: y, width: width, height: height)
+        if label.frame != frame { label.frame = frame }
     }
 }

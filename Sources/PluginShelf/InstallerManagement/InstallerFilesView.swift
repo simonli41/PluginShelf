@@ -12,9 +12,9 @@ struct InstallerFilesView: View {
 
     var body: some View {
         let rows = model.visibleRows
-        let ids = rows.map(\.id)
-        let selectedID = model.selectedItemID
-        let selected = rows.first { $0.id == selectedID }?.item
+        let selected = showInspector ? model.selectedItemID.flatMap { id in
+            rows.first { $0.id == id }?.item
+        } : nil
         GeometryReader { geometry in
             let inspectorWidth = min(272, max(202, geometry.size.width * 0.30))
             let tableWidth = geometry.size.width - (showInspector ? inspectorWidth + ShelfMetrics.gap : 0)
@@ -33,7 +33,7 @@ struct InstallerFilesView: View {
                 .animation(reduceMotion ? nil : ShelfMotion.inspector, value: showInspector)
                 status
                 InstallerFeedback()
-                footer(rows)
+                footer(resultCount: rows.count)
             }
         }
         .onChange(of: model.searchRequest, initial: true) { _, request in
@@ -42,7 +42,7 @@ struct InstallerFilesView: View {
                 model.searchRequest = nil
             }
         }
-        .onChange(of: ids, initial: true) { _, ids in
+        .onChange(of: model.visibleFileIDs, initial: true) { _, ids in
             if model.selectedItemID.map(ids.contains) != true { model.selectedItemID = ids.first }
         }
     }
@@ -279,11 +279,11 @@ struct InstallerFilesView: View {
         }
     }
 
-    private func footer(_ rows: [InstallerFileRow]) -> some View {
-        let checked = rows.count(where: \.isChecked)
-        let eligible = rows.lazy.map(\.item).filter { !$0.isRetained }
+    private func footer(resultCount: Int) -> some View {
+        let checked = model.visibleCheckedCount
+        let eligible = model.visibleEligibleCount
         return HStack(spacing: 8) {
-            Text("\(rows.count) 项结果").shelfType(.label).foregroundStyle(colors.muted)
+            Text("\(resultCount) 项结果").shelfType(.label).foregroundStyle(colors.muted)
             if checked > 0 {
                 ShelfBadge(title: "已勾选 \(checked)", fill: colors.roseContainer, ink: colors.onRoseContainer)
             }
@@ -294,8 +294,8 @@ struct InstallerFilesView: View {
                         .shelfType(.supporting).foregroundStyle(colors.muted)
                         .lineLimit(1)
                 }
-                if !eligible.isEmpty && (model.scope == .ready || model.format == .audioPlugins) {
-                    Button(checked == eligible.count ? "取消全选" : "全选结果") { model.toggleAll(Array(eligible)) }
+                if eligible > 0 && (model.scope == .ready || model.format == .audioPlugins) {
+                    Button(checked == eligible ? "取消全选" : "全选结果") { model.toggleAll(model.visibleItems) }
                         .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
                         .disabled(selectionLocked)
                         .help("只影响当前列表中的勾选项")

@@ -60,9 +60,8 @@ public enum VendorCatalog {
     }
 
     private static func folderName(_ folder: String) -> String? {
-        if let vendor = recognizedName(folder), !ambiguousFolders.contains(key(folder)) { return vendor }
-
         var parts = words(in: folder)
+        if !ambiguousFolders.contains(parts.joined()), let vendor = recognizedName(parts) { return vendor }
         while let last = parts.last {
             if folderSuffixPairs.contains(where: { parts.suffix(2).elementsEqual($0) }) {
                 parts.removeLast(2)
@@ -71,16 +70,16 @@ public enum VendorCatalog {
             } else {
                 break
             }
-            let head = parts.joined(separator: " ")
-            if !ambiguousFolders.contains(key(head)), let vendor = recognizedName(head) { return vendor }
+            if !ambiguousFolders.contains(parts.joined()), let vendor = recognizedName(parts) { return vendor }
         }
         return nil
     }
 
     private static let locale = Locale(identifier: "en_US_POSIX")
+    private static let wordSeparators = CharacterSet.alphanumerics.inverted
     private static func words(in value: String) -> [String] {
         value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale)
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .components(separatedBy: wordSeparators)
             .filter { !$0.isEmpty }
     }
 

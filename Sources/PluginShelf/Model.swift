@@ -3,6 +3,7 @@ import Observation
 import AppKit
 import UniformTypeIdentifiers
 import RackCore
+import os
 
 enum Page: String, CaseIterable {
     case library = "插件库", receipts = "安装收据", vault = "恢复区", snapshots = "清单对比"
@@ -151,19 +152,31 @@ final class Model {
         filters.contains { $0 == "/" || path == $0 || path.hasPrefix($0 + "/") || $0.hasPrefix(path + "/") }
     }
     func start() {
-        let url = layout.store.appendingPathComponent("baseline.json")
-        if FileManager.default.fileExists(atPath: url.path) {
-            do { baseline = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url)) }
-            catch { message = "基准清单读取失败：" + error.localizedDescription }
-        }
-        refresh()
+        refresh(readSavedBaseline: true)
     }
+
     func refresh() {
+        refresh(readSavedBaseline: false)
+    }
+
+    private func refresh(readSavedBaseline: Bool) {
         guard busy == nil else { return }
         receiptTask?.cancel(); receiptTask = nil; receiptScanID = nil; scanningReceipts = false
         detailsTask?.cancel(); selectedPackage = nil; details = PackageDetails(); packageSelection = []
         receipts = []; receiptReady = false; receiptWarnings = []
         run("正在扫描插件目录") { [layout] in
+            if readSavedBaseline {
+                let url = layout.store.appendingPathComponent("baseline.json")
+                do {
+                    let saved = try await Task.detached(priority: .utility) { () throws -> Snapshot? in
+                        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+                        return try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url))
+                    }.value
+                    if let saved { self.baseline = saved }
+                } catch {
+                    self.message = "基准清单读取失败：" + error.localizedDescription
+                }
+            }
             await self.reloadInventory()
             (self.history, self.historyWarnings) = try await Task.detached { try Vault(layout).readHistory() }.value
             self.loadReceipts()
@@ -194,8 +207,10 @@ final class Model {
         let layout = self.layout
         let reader = receiptReader
         receiptTask = Task {
+            let progress = ProgressCadence()
             let worker = Task.detached {
                 let (rows, warnings) = try await reader.discover(layout) { done, total in
+                    guard done == total || progress.shouldPublish() else { return }
                     Task { @MainActor in
                         if self.receiptScanID == scanID && self.scanningReceipts {
                             self.receiptProgress = "已检查 \(done) / \(total) 张收据"
@@ -316,8 +331,10 @@ final class Model {
         run("正在暂存选中项目") { [layout] in
             let authorizationProgress = self.batchAuthorizationProgress()
             let id = self.operationID
+            let cadence = ProgressCadence()
             let worker = Task.detached {
                 try Vault(layout).stage(items, finder: finder, authorizationProgress: authorizationProgress, progress: { path in
+                    guard cadence.shouldPublish() else { return }
                     Task { @MainActor in
                         guard self.operationID == id, self.busy != nil else { return }
                         self.busy = "正在核对或移动  " + URL(fileURLWithPath: path).lastPathComponent
@@ -401,6 +418,19 @@ final class Model {
         activeTask = Task {
             do { try await work() } catch { message = error.localizedDescription }
             if operationID == id { busy = nil }
+        }
+    }
+}
+
+private struct ProgressCadence: Sendable {
+    private let last = OSAllocatedUnfairLock(initialState: UInt64(0))
+
+    func shouldPublish() -> Bool {
+        last.withLock { last in
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard last == 0 || now - last >= 80_000_000 else { return false }
+            last = now
+            return true
         }
     }
 }

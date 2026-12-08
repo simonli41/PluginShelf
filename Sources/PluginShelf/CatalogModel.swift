@@ -221,16 +221,50 @@ struct CatalogData: Sendable {
     }
 
     init(_ plugins: [Plugin], receiptDates: [String: Date], overrides: [String: CatalogOverride], favorites: Set<String>) {
-        let related = Dictionary(grouping: plugins.filter { $0.metadata?.vendor != nil }, by: Self.productKey)
+        let needsEvidence = Set(plugins.lazy.filter { plugin in
+            overrides[plugin.id]?.kind == nil && (plugin.metadata?.kind ?? .unknown) == .unknown
+        }.map(Self.productKey))
+        var knownKinds: [String: [PluginKind: FormatEvidence]] = [:]
+        if !needsEvidence.isEmpty {
+            for plugin in plugins {
+                guard let metadata = plugin.metadata, metadata.vendor != nil, metadata.kind != .unknown else { continue }
+                let key = Self.productKey(plugin)
+                guard needsEvidence.contains(key) else { continue }
+                knownKinds[key, default: [:]][metadata.kind, default: FormatEvidence(first: plugin.format)]
+                    .include(plugin.format)
+            }
+        }
         items = plugins.map { plugin in
-            let kin = related[Self.productKey(plugin), default: []]
-            let types = Set(kin.compactMap { $0.format != plugin.format ? $0.metadata?.kind : nil }.filter { $0 != .unknown })
-            return CatalogItem(plugin, receiptDate: receiptDates[plugin.id], override: overrides[plugin.id],
-                               favorite: favorites.contains(plugin.id), relatedKind: types.count == 1 ? types.first : nil)
+            let override = overrides[plugin.id]
+            let inheritsKind = override?.kind == nil && (plugin.metadata?.kind ?? .unknown) == .unknown
+            let relatedKind = inheritsKind ? Self.kind(from: knownKinds[Self.productKey(plugin)], excluding: plugin.format) : nil
+            return CatalogItem(plugin, receiptDate: receiptDates[plugin.id], override: override,
+                               favorite: favorites.contains(plugin.id), relatedKind: relatedKind)
         }
         let indexedItems = items
         familyIndices = Dictionary(grouping: indexedItems.indices, by: { indexedItems[$0].familyKey })
-        vendors = Set(items.map(\.vendor)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        vendors = Set(items.lazy.map(\.vendor)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    // Keep one format and whether any other format supports this kind. This is
+    // sufficient to answer whether the kind has evidence outside a given format.
+    private struct FormatEvidence {
+        let first: Format
+        private(set) var spansFormats = false
+
+        mutating func include(_ format: Format) {
+            if format != first { spansFormats = true }
+        }
+    }
+
+    private static func kind(from evidence: [PluginKind: FormatEvidence]?, excluding format: Format) -> PluginKind? {
+        guard let evidence else { return nil }
+        var match: PluginKind?
+        for (kind, formats) in evidence where formats.spansFormats || formats.first != format {
+            if match != nil { return nil }
+            match = kind
+        }
+        return match
     }
 
     private static func productKey(_ plugin: Plugin) -> String {
