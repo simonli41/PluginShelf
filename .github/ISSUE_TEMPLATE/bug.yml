@@ -1,0 +1,28 @@
+name: 问题报告 · Bug report
+description: 报告可以复现的 PluginShelf 问题
+body:
+  - type: input
+    id: environment
+    attributes:
+      label: 版本与系统 · Version and system
+      placeholder: PluginShelf 1.0.0 (27), macOS 15.5, Apple M4 Pro
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 · Steps to reproduce
+      description: 写明操作入口、使用的文件类型以及触发问题的操作。
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: 实际结果和预期 · Actual and expected result
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 截图或日志 · Screenshots or logs
+      description: 请先遮住账号、许可证和私人路径。可以附上你有权分享的最小复现样本。

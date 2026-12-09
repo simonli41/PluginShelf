@@ -1,0 +1,96 @@
+import AppKit
+import InstallerShelfWorkflow
+import SwiftUI
+
+struct InstallerManagementView: View {
+    @EnvironmentObject private var model: ShelfModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ShelfMetrics.gap) {
+            HStack {
+                ShelfChoices(selection: $model.page, label: "安装包页面",
+                             choices: ShelfPage.allCases.map { ($0.rawValue, $0) })
+                Spacer(minLength: 8)
+                Button(model.activeRecognition == nil ? "一键识别插件安装包" : "查看识别进度", systemImage: "waveform") {
+                    model.startPluginRecognition()
+                }
+                .buttonStyle(ShelfButtonStyle(.filled))
+                .disabled(model.busy != nil && model.activeRecognition == nil)
+                .help("检查管理目录与归档中的所有安装包，包含磁盘映像")
+            }
+            HStack(spacing: 8) {
+                Label("管理目录", systemImage: "folder").shelfType(.label)
+                Text((model.locations.downloads.path as NSString).abbreviatingWithTildeInPath)
+                    .shelfType(.supporting).lineLimit(1).truncationMode(.middle)
+                    .help(model.locations.downloads.path).textSelection(.enabled)
+                Spacer(minLength: 4)
+                if !model.isDefaultFolder {
+                    Button("恢复默认") { model.restoreDefaultFolder() }
+                        .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
+                        .help("恢复使用系统下载文件夹")
+                }
+                Button("选择文件夹…") { chooseFolder() }
+                    .buttonStyle(ShelfButtonStyle(.outlined, compact: true))
+            }
+            .disabled(model.busy != nil)
+            if let message = model.loadError {
+                VStack(spacing: 0) {
+                    ShelfEmptyState(title: "无法读取「\(model.folderName)」", symbol: "folder.badge.questionmark", description: message)
+                        .frame(maxHeight: 155)
+                    Button("重新扫描", systemImage: "arrow.clockwise") { model.refresh() }
+                        .buttonStyle(ShelfButtonStyle(.filled))
+                        .disabled(model.busy != nil)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .modifier(ShelfCard())
+            } else {
+                ZStack(alignment: .topLeading) {
+                    if model.page == .history {
+                        InstallerHistoryView()
+                    } else {
+                        InstallerFilesView(page: model.page)
+                            .id(model.page)
+                    }
+                }
+                .shelfArrival(on: model.page, distance: 5, duration: 0.20)
+            }
+        }
+        .task { model.start() }
+        .sheet(item: $model.recognitionReport) { report in
+            PluginRecognitionSheet(report: report)
+                .environmentObject(model)
+                .onDisappear {
+                    if model.activeRecognition === report { model.stopPluginRecognition() }
+                }
+        }
+        .sheet(item: $model.presentedIssues) { notice in
+            InstallerIssueSheet(notice: notice)
+        }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "选择安装包管理目录"
+        panel.prompt = "管理此文件夹"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        if model.loadError == nil { panel.directoryURL = model.locations.downloads }
+        if panel.runModal() == .OK, let url = panel.url { model.chooseFolder(url) }
+    }
+}
+
+struct InstallerFolderButtons: View {
+    @EnvironmentObject private var model: ShelfModel
+
+    var body: some View {
+        Group {
+            Button(model.isDefaultFolder ? "打开下载" : "打开管理目录", systemImage: "folder") { NSWorkspace.shared.open(model.locations.downloads) }
+                .help("在 Finder 中打开 " + model.locations.downloads.path)
+            Button("打开归档", systemImage: "archivebox") { NSWorkspace.shared.open(model.locations.archive) }
+                .help(model.archiveExists ? "在 Finder 中打开安装包归档" : "首次归档时创建文件夹")
+                .disabled(!model.archiveExists)
+        }
+        .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
+    }
+}

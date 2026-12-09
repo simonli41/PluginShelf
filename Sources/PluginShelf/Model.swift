@@ -1,13 +1,17 @@
 import SwiftUI
+import Observation
 import AppKit
 import UniformTypeIdentifiers
 import RackCore
+import os
 
 enum Page: String, CaseIterable {
     case library = "插件库", receipts = "安装收据", vault = "恢复区", snapshots = "清单对比"
+    case installers = "安装包"
     var symbol: String {
         switch self { case .library: return "slider.vertical.3"; case .receipts: return "doc.text.magnifyingglass"
-        case .vault: return "archivebox"; case .snapshots: return "square.stack.3d.up" }
+        case .vault: return "archivebox"; case .snapshots: return "square.stack.3d.up"
+        case .installers: return "shippingbox" }
     }
 }
 struct Plan: Identifiable {
@@ -18,49 +22,67 @@ struct Plan: Identifiable {
 }
 
 @MainActor
-final class Model: ObservableObject {
+@Observable
+final class Model {
     let layout: RackCore.Layout
-    @Published var page = Page.library
-    @Published var inventory = Inventory()
-    @Published var history: [Batch] = []
-    @Published var historyWarnings: [String] = []
+    var page = Page.library
+    @ObservationIgnored var cachedCatalog: CatalogIndex?
+    private(set) var catalogRevision = 0
+    var inventory = Inventory() {
+        didSet {
+            invalidateCatalog()
+            prepareSnapshotDifferences()
+        }
+    }
+    var history: [Batch] = []
+    var historyWarnings: [String] = []
     var warnings: [String] { inventory.warnings + historyWarnings + receiptWarnings }
-    @Published var receipts: [Receipt] = []
-    @Published var receiptReady = false
-    @Published var forgetConfirm: Receipt?
-    @Published var selectedPackage: String?
-    @Published var details = PackageDetails()
-    @Published var packageSelection = Set<String>()
-    @Published var selected = Set<String>()
-    @Published var query = ""
-    @Published var librarySearchRequest: UUID?
-    @Published var format: Format?
-    @Published var scope = "全部位置"
-    @Published var catalogFilter = CatalogFilter()
-    @Published var catalogOrder = CatalogOrder.name
-    @Published var focusedFamily: String?
-    @Published var overrides: [String: CatalogOverride] = [:]
-    @Published var favorites = Set<String>()
-    @Published var savedSearches: [SavedSearch] = []
-    @Published var receiptDates: [String: Date] = [:]
-    @Published var organizePlan: OrganizationPlan?
-    @Published var plan: Plan?
-    @Published var message: String?
-    @Published var busy: String?
-    @Published var scanningReceipts = false
-    @Published var receiptProgress = ""
-    @Published var receiptWarnings: [String] = []
-    @Published var baseline: Snapshot?
-    @Published var filters: Set<String> = []
-    @Published var ignored = Set<String>()
-    @Published var inventoryReady = false
-    private var receiptTask: Task<Void, Never>?
-    private var detailsTask: Task<Void, Never>?
-    private var operationID = UUID()
-    private var activeTask: Task<Void, Never>?
+    var receipts: [Receipt] = []
+    var receiptReady = false
+    var forgetConfirm: Receipt?
+    var selectedPackage: String?
+    var details = PackageDetails()
+    var packageSelection = Set<String>()
+    var selected = Set<String>()
+    var query = ""
+    var librarySearchRequest: UUID?
+    var format: Format?
+    var scope = "全部位置"
+    var catalogFilter = CatalogFilter()
+    var catalogSort = CatalogOrder.name.comparator
+    var focusedFamily: String?
+    var overrides: [String: CatalogOverride] = [:] { didSet { invalidateCatalog() } }
+    var favorites = Set<String>() { didSet { invalidateCatalog() } }
+    var savedSearches: [SavedSearch] = []
+    var receiptDates: [String: Date] = [:] { didSet { invalidateCatalog() } }
+    var organizePlan: OrganizationPlan?
+    var hostPanel = false
+    var hostPlan: HostVisibilityPlan?
+    var hostResult: HostVisibilityResult?
+    var hostRoots: [String]
+    var plan: Plan?
+    var message: String?
+    var busy: String?
+    var scanningReceipts = false
+    var receiptProgress = ""
+    var receiptWarnings: [String] = []
+    var baseline: Snapshot? { didSet { prepareSnapshotDifferences() } }
+    private(set) var preparedSnapshotDifferences: [Snapshot.Change]? = []
+    var filters: Set<String> = []
+    var ignored = Set<String>()
+    var inventoryReady = false
+    @ObservationIgnored private let receiptReader: Receipts
+    @ObservationIgnored private var receiptTask: Task<Void, Never>?
+    @ObservationIgnored private var receiptScanID: UUID?
+    @ObservationIgnored private var detailsTask: Task<Void, Never>?
+    @ObservationIgnored private var snapshotTask: Task<Void, Never>?
+    @ObservationIgnored private var operationID = UUID()
+    @ObservationIgnored private var activeTask: Task<Void, Never>?
     let defaults: UserDefaults
-    init(layout: RackCore.Layout = Layout(), defaults: UserDefaults = .standard) {
+    init(layout: RackCore.Layout = Layout(), defaults: UserDefaults = .standard, receiptReader: Receipts = Receipts()) {
         self.layout = layout; self.defaults = defaults
+        self.receiptReader = receiptReader
+        hostRoots = defaults.stringArray(forKey: "hostScanFolders") ?? []
         filters = Set(defaults.stringArray(forKey: "protectedPaths") ?? [])
         ignored = Set(defaults.stringArray(forKey: "ignoredReceipts") ?? [])
         favorites = Set(defaults.stringArray(forKey: "catalogFavorites") ?? [])
@@ -71,6 +93,11 @@ final class Model: ObservableObject {
             savedSearches = (try? JSONDecoder().decode([SavedSearch].self, from: data)) ?? []
         }
     }
+    private func invalidateCatalog() {
+        cachedCatalog = nil
+        catalogRevision &+= 1
+    }
+
     func ignore(_ id: String, value: Bool) {
         if value { ignored.insert(id); if selectedPackage == id { selectedPackage = nil } }
         else { ignored.remove(id) }
@@ -83,8 +110,40 @@ final class Model: ObservableObject {
         if panel.runModal() == .OK { protect(panel.urls.map(\.path), add: true) }
     }
     var visible: [Plugin] { visibleCatalog.map(\.plugin) }
-    var chosen: [Plugin] { visible.filter { selected.contains($0.path) } }
-    var differences: [String] { baseline.map { Snapshot(inventory.plugins).changes(from: $0) } ?? [] }
+    var chosen: [Plugin] {
+        let ids = selected
+        return visibleCatalog.lazy.filter { ids.contains($0.id) }.map(\.plugin)
+    }
+    var differences: [Snapshot.Change] {
+        preparedSnapshotDifferences ?? baseline.map { Snapshot(inventory.plugins).changeEntries(from: $0) } ?? []
+    }
+
+    private func prepareSnapshotDifferences() {
+        snapshotTask?.cancel()
+        guard let baseline else {
+            snapshotTask = nil
+            preparedSnapshotDifferences = []
+            return
+        }
+
+        preparedSnapshotDifferences = nil
+        let plugins = inventory.plugins
+        snapshotTask = Task.detached(priority: .utility) { [weak self] in
+            guard !Task.isCancelled else { return }
+            let changes = Snapshot(plugins).changeEntries(from: baseline)
+            await self?.publishSnapshotDifferences(changes)
+        }
+    }
+
+    private func publishSnapshotDifferences(_ changes: [Snapshot.Change]) {
+        guard !Task.isCancelled else { return }
+        preparedSnapshotDifferences = changes
+        snapshotTask = nil
+    }
+    func displayPath(_ path: String) -> String {
+        let userLibrary = layout.libraries[0].path
+        return path.hasPrefix(userLibrary + "/") ? "~/Library" + path.dropFirst(userLibrary.count) : path
+    }
     func protect(_ paths: [String], add: Bool) {
         if add { filters.formUnion(paths) } else { filters.subtract(paths) }
         defaults.set(Array(filters).sorted(), forKey: "protectedPaths")
@@ -93,56 +152,116 @@ final class Model: ObservableObject {
         filters.contains { $0 == "/" || path == $0 || path.hasPrefix($0 + "/") || $0.hasPrefix(path + "/") }
     }
     func start() {
-        let url = layout.store.appendingPathComponent("baseline.json")
-        if FileManager.default.fileExists(atPath: url.path) {
-            do { baseline = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url)) }
-            catch { message = "基准清单读取失败：" + error.localizedDescription }
-        }
-        refresh()
+        refresh(readSavedBaseline: true)
     }
+
     func refresh() {
+        refresh(readSavedBaseline: false)
+    }
+
+    private func refresh(readSavedBaseline: Bool) {
         guard busy == nil else { return }
-        receiptTask?.cancel(); receiptTask = nil; scanningReceipts = false
+        receiptTask?.cancel(); receiptTask = nil; receiptScanID = nil; scanningReceipts = false
         detailsTask?.cancel(); selectedPackage = nil; details = PackageDetails(); packageSelection = []
         receipts = []; receiptReady = false; receiptWarnings = []
         run("正在扫描插件目录") { [layout] in
-            let inventory = await Task.detached { scan(layout) }.value
-            self.inventory = inventory; self.inventoryReady = true
-            self.selected.formIntersection(inventory.plugins.map(\.id))
+            if readSavedBaseline {
+                let url = layout.store.appendingPathComponent("baseline.json")
+                do {
+                    let saved = try await Task.detached(priority: .utility) { () throws -> Snapshot? in
+                        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+                        return try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url))
+                    }.value
+                    if let saved { self.baseline = saved }
+                } catch {
+                    self.message = "基准清单读取失败：" + error.localizedDescription
+                }
+            }
+            await self.reloadInventory()
             (self.history, self.historyWarnings) = try await Task.detached { try Vault(layout).readHistory() }.value
             self.loadReceipts()
         }
     }
+    func reloadInventory() async {
+        let layout = self.layout
+        let revision = catalogRevision
+        let dates = receiptDates, overrides = self.overrides, favorites = self.favorites
+        let sort = catalogSort
+        let (scanned, data, indices) = await Task.detached {
+            let scanned = scan(layout)
+            let data = CatalogData(scanned.plugins, receiptDates: dates, overrides: overrides, favorites: favorites)
+            return (scanned, data, data.indices(sortedBy: sort))
+        }.value
+        let inputsMatch = revision == catalogRevision
+        inventory = scanned
+        if inputsMatch { cachedCatalog = CatalogIndex(data, preparedOrder: (sort, indices)) }
+        inventoryReady = true
+        selected.formIntersection(scanned.plugins.map(\.id))
+    }
+
     func loadReceipts() {
         guard !receiptReady && !scanningReceipts else { return }
         scanningReceipts = true; receiptProgress = "准备读取安装收据"
+        let scanID = UUID()
+        receiptScanID = scanID
         let layout = self.layout
+        let reader = receiptReader
         receiptTask = Task {
+            let progress = ProgressCadence()
             let worker = Task.detached {
-                try Receipts().discover(layout) { done, total in
-                    Task { @MainActor in self.receiptProgress = "已检查 \(done) / \(total) 张收据" }
+                let (rows, warnings) = try await reader.discover(layout) { done, total in
+                    guard done == total || progress.shouldPublish() else { return }
+                    Task { @MainActor in
+                        if self.receiptScanID == scanID && self.scanningReceipts {
+                            self.receiptProgress = "已检查 \(done) / \(total) 张收据"
+                        }
+                    }
                 }
-            }
-            do {
-                let (rows, warnings) = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-                try Task.checkCancellation()
-                receipts = rows; receiptWarnings = warnings; receiptReady = true
-                receiptDates = [:]
+                var dates: [String: Date] = [:]
                 for row in rows {
                     guard let date = row.date else { continue }
-                    for path in row.plugins { receiptDates[path] = max(receiptDates[path] ?? date, date) }
+                    for path in row.plugins { dates[path] = max(dates[path] ?? date, date) }
                 }
+                return (rows, warnings, dates)
+            }
+            do {
+                let (rows, warnings, dates) = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: { worker.cancel() }
+                try Task.checkCancellation()
+                try await prepareCatalog(receiptDates: dates)
+                receipts = rows; receiptWarnings = warnings; receiptReady = true
             } catch { if Task.isCancelled { return }; message = error.localizedDescription }
             scanningReceipts = false
+        }
+    }
+
+    private func prepareCatalog(receiptDates dates: [String: Date]) async throws {
+        while receiptDates != dates {
+            let revision = catalogRevision
+            let plugins = inventory.plugins
+            let overrides = self.overrides, favorites = self.favorites, sort = catalogSort
+            let worker = Task.detached(priority: .utility) {
+                let data = CatalogData(plugins, receiptDates: dates, overrides: overrides, favorites: favorites)
+                return (data, data.indices(sortedBy: sort))
+            }
+            let (data, indices) = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            try Task.checkCancellation()
+            // Keep concurrent edits and inventory refreshes in the rebuilt index.
+            guard revision == catalogRevision else { continue }
+            receiptDates = dates
+            cachedCatalog = CatalogIndex(data, preparedOrder: (sort, indices))
         }
     }
     func showPackage(_ id: String?) {
         detailsTask?.cancel(); details = PackageDetails(); packageSelection = []
         guard let receipt = receipts.first(where: { $0.id == id }) else { return }
         let layout = self.layout
+        let reader = receiptReader
         detailsTask = Task {
+            let worker = Task.detached { try reader.details(receipt, layout: layout) }
             do {
-                let detail = try await Task.detached { try Receipts().details(receipt, layout: layout) }.value
+                let detail = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 try Task.checkCancellation()
                 details = detail; packageSelection = Set(detail.candidates.filter { $0.role == .plugin && !locked($0.path) }.map(\.id))
             } catch { if !Task.isCancelled { message = error.localizedDescription } }
@@ -210,9 +329,16 @@ final class Model: ObservableObject {
         self.plan = nil
         let items = plan.items.filter { !locked($0.path) }
         run("正在暂存选中项目") { [layout] in
+            let authorizationProgress = self.batchAuthorizationProgress()
+            let id = self.operationID
+            let cadence = ProgressCadence()
             let worker = Task.detached {
-                try Vault(layout).stage(items, finder: finder, progress: { path in
-                    Task { @MainActor in self.busy = "正在核对或移动  " + URL(fileURLWithPath: path).lastPathComponent }
+                try Vault(layout).stage(items, finder: finder, authorizationProgress: authorizationProgress, progress: { path in
+                    guard cadence.shouldPublish() else { return }
+                    Task { @MainActor in
+                        guard self.operationID == id, self.busy != nil else { return }
+                        self.busy = "正在核对或移动  " + URL(fileURLWithPath: path).lastPathComponent
+                    }
                 })
             }
             var batch = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
@@ -227,13 +353,27 @@ final class Model: ObservableObject {
     }
     func finish(_ batch: Batch, ids: Set<UUID>, trash: Bool, finder: Bool) {
         run(trash ? "正在移至废纸篓" : "正在恢复原始路径") { [layout] in
-            let result = try await Task.detached { try Vault(layout).finish(batch.id, entries: ids, trash: trash, finder: finder) }.value
+            let authorizationProgress = self.batchAuthorizationProgress()
+            let worker = Task.detached {
+                try Vault(layout).finish(batch.id, entries: ids, trash: trash, finder: finder, authorizationProgress: authorizationProgress)
+            }
+            let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
             for entry in result.entries where ids.contains(entry.id) && entry.state == .restored {
                 if let destination = entry.organizedPath { self.transferCatalogSettings(from: destination, to: entry.original) }
             }
             self.scanAfterOperation(result)
         }
     }
+    func batchAuthorizationProgress() -> @Sendable (Int) -> Void {
+        let id = operationID
+        return { count in
+            Task { @MainActor in
+                guard self.operationID == id, self.busy != nil else { return }
+                self.busy = "正在批量授权移动 \(count) 项"
+            }
+        }
+    }
+
     private func scanAfterOperation(_ batch: Batch) {
         let issues = batch.entries.filter { !$0.note.isEmpty }
         if !issues.isEmpty { message = "有 \(issues.count) 项需要核查。\n" + issues.prefix(3).map { $0.original + "\n" + $0.note }.joined(separator: "\n\n") }
@@ -270,7 +410,7 @@ final class Model: ObservableObject {
         }
     }
     func cancelWork() { activeTask?.cancel() }
-    private func run(_ title: String, _ work: @escaping () async throws -> Void) {
+    func run(_ title: String, _ work: @escaping () async throws -> Void) {
         guard busy == nil else { return }
         let id = UUID()
         operationID = id
@@ -278,6 +418,19 @@ final class Model: ObservableObject {
         activeTask = Task {
             do { try await work() } catch { message = error.localizedDescription }
             if operationID == id { busy = nil }
+        }
+    }
+}
+
+private struct ProgressCadence: Sendable {
+    private let last = OSAllocatedUnfairLock(initialState: UInt64(0))
+
+    func shouldPublish() -> Bool {
+        last.withLock { last in
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard last == 0 || now - last >= 80_000_000 else { return false }
+            last = now
+            return true
         }
     }
 }

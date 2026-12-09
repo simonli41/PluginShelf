@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Package the already-built universal PluginShelf.app for installation in /Applications."""
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import tempfile
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def main():
+    project = Path(__file__).resolve().parents[1]
+    output = project / os.environ.get("DIST_DIR", "dist")
+    app = output / "PluginShelf.app"
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    version = info["CFBundleShortVersionString"]
+    run("codesign", "--verify", "--strict", "--all-architectures", app)
+    run("lipo", app / "Contents/MacOS" / info["CFBundleExecutable"], "-verify_arch", "arm64", "x86_64")
+
+    with tempfile.TemporaryDirectory(prefix="packaging-", dir=output) as directory:
+        work = Path(directory)
+        payload = work / "payload"
+        payload.mkdir()
+        run("ditto", app, payload / app.name)
+        components = work / "components.plist"
+        run("pkgbuild", "--analyze", "--root", payload, components)
+        bundles = plistlib.loads(components.read_bytes())
+        for bundle in bundles:
+            bundle["BundleIsRelocatable"] = False
+        components.write_bytes(plistlib.dumps(bundles))
+        component = work / "PluginShelfComponent.pkg"
+        run("pkgbuild", "--root", payload, "--component-plist", components, "--identifier",
+            info["CFBundleIdentifier"] + ".installer", "--version", version, "--install-location", "/Applications", component)
+        requirements = work / "requirements.plist"
+        requirements.write_bytes(plistlib.dumps({"os": [info["LSMinimumSystemVersion"]], "arch": ["arm64", "x86_64"]}))
+        result = work / f"PluginShelf-{version}-universal.pkg"
+        run("productbuild", "--product", requirements, "--package", component, result)
+        result.replace(output / result.name)
+
+
+if __name__ == "__main__":
+    main()

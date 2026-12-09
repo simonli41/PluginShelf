@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import RackCore
 
-private final class Fixture {
+final class Fixture {
     let fm = FileManager.default
     let root: URL
     let layout: Layout
@@ -119,6 +119,18 @@ private final class Fixture {
     #expect(after.changes(from: after).isEmpty)
 }
 
+@Test func snapshotComparisonKeepsTheLastEntryForARepeatedPath() {
+    func item(_ path: String, version: String) -> Plugin {
+        Plugin(path: path, name: path, format: .vst3, scope: "当前用户", version: version,
+               bundleID: "com.fixture.vst3", modified: Date(timeIntervalSince1970: 1), link: false)
+    }
+    let baseline = Snapshot([item("/Keep.vst3", version: "1"), item("/Remove.vst3", version: "1"),
+                             item("/Keep.vst3", version: "2")])
+    let current = Snapshot([item("/Keep.vst3", version: "3"), item("/Add.vst3", version: "1"),
+                            item("/Keep.vst3", version: "4")])
+    #expect(current.changes(from: baseline) == ["＋ 新增  /Add.vst3", "≈ 变更  /Keep.vst3  (2 → 4)", "− 移除  /Remove.vst3"])
+}
+
 @Test func receiptRelativePathsAndOutsideRoots() throws {
     #expect(try Receipts.paths(Data("My Plug.vst3\n".utf8), base: "/Library/Audio/Plug-Ins/VST3") == ["/Library/Audio/Plug-Ins/VST3/My Plug.vst3"])
     #expect(throws: (any Error).self) { try Receipts.paths(Data("../elsewhere".utf8), base: "/Library") }
@@ -128,9 +140,9 @@ private final class Fixture {
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["PLUGIN_SHELF_LIVE_READ"] == "1"))
-func readRealCatalogAndReceipts() throws {
+func readRealCatalogAndReceipts() async throws {
     let layout = Layout(), r = Receipts(), inv = scan(layout)
-    let (receipts, warnings) = try r.discover(layout) { _, _ in }
+    let (receipts, warnings) = try await r.discover(layout) { _, _ in }
     var checked = false
     for receipt in receipts {
         let details = try r.details(receipt, layout: layout)
@@ -168,7 +180,7 @@ func readRealCatalogAndReceipts() throws {
     #expect(Receipts.insideForeignBundle("/Library/Application Support/Vendor/Manager.app/Contents/MacOS/app"))
 }
 
-@Test func inspectInstalledPackageAndGateReceiptRemoval() throws {
+@Test func inspectInstalledPackageAndGateReceiptRemoval() async throws {
     let f = try Fixture(), p = try f.plugin(), id = "org.example.Echo"
     let base = f.layout.libraries[0]
     let pref = base.appendingPathComponent("Preferences/test.echo.plist")
@@ -188,7 +200,8 @@ func readRealCatalogAndReceipts() throws {
         }
         return try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
     })
-    let package = try #require(receipts.discover(f.layout) { _, _ in }.0.first)
+    let (installed, _) = try await receipts.discover(f.layout) { _, _ in }
+    let package = try #require(installed.first)
     let details = try receipts.details(package, layout: f.layout)
     #expect(Set(details.candidates.map(\.path)) == [p.path, pref.path, support.path])
     #expect(throws: (any Error).self) { try receipts.checkForget(package, layout: f.layout) }
@@ -282,6 +295,67 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     #expect(current.changes(from: decoded).isEmpty)
 }
 
+@Test func scanUsesNearestRecognizedFolderWithinEachFormatRoot() throws {
+    let f = try Fixture()
+    let vst3 = f.layout.root(.vst3, user: true)
+    let aax = f.layout.root(.aax, user: false)
+    let effect = try f.plugin("Compressor.vst3", at: vst3.appendingPathComponent("Plugin Alliance/bx/Dynamics"))
+    let instrument = try f.plugin("Synth.vst3", at: vst3.appendingPathComponent("ＡＡＳ Plug-Ins (64-bit)/Synths"))
+    let equalizer = try f.plugin("Chime.aaxplugin", at: aax.appendingPathComponent("Maag_Audio GmbH"))
+    let acqua = try f.plugin("SAND4ZL.vst3", at: vst3.appendingPathComponent("Acqua/Channel strips"))
+    let unrelated = try f.plugin("FabFilter Echo.aaxplugin", at: aax.appendingPathComponent("SSL training/Output"))
+
+    let rows = Dictionary(uniqueKeysWithValues: scan(f.layout).plugins.map { ($0.path, CatalogItem($0)) })
+    let compressor = try #require(rows[effect.path])
+    #expect(compressor.vendor == "Brainworx" && compressor.vendorSource == .folder("bx"))
+    #expect(compressor.matches("vendor:bx -vendor:PA"))
+    #expect(rows[instrument.path]?.vendor == "Applied Acoustics Systems")
+    #expect(rows[instrument.path]?.vendorSource == .folder("ＡＡＳ Plug-Ins (64-bit)"))
+    #expect(rows[equalizer.path]?.vendor == "Mäag Audio")
+    #expect(rows[equalizer.path]?.matches(#"vendor:"maag audio""#) == true)
+    #expect(rows[acqua.path]?.vendor == "Acustica Audio")
+    #expect(rows[acqua.path]?.family == "SAND" && rows[acqua.path]?.variant == "版本 4 · ZL")
+    #expect(rows[unrelated.path]?.vendor == "未识别" && rows[unrelated.path]?.vendorSource == nil)
+
+    let edited = CatalogItem(compressor.plugin, override: CatalogOverride(vendor: "My Studio"))
+    #expect(edited.vendor == "My Studio" && edited.vendorSource == .manual)
+    #expect(!edited.matches("vendor:bx"))
+}
+
+@Test func vendorEvidencePrecedenceAndOlderMetadata() throws {
+    let folders = ["T.D.R."][...]
+    let module: [String: Any] = [
+        "Factory Info": ["Vendor": "Unknown"],
+        "Classes": [
+            ["Category": "Audio Module Class", "Vendor": "N/A"],
+            ["Category": "Audio Module Class", "Vendor": "NoiseAsh, Inc."]
+        ]
+    ]
+    let declared = CatalogMetadata(name: "Echo", format: .vst3, info: ["CFBundleIdentifier": "com.uaudio.echo"],
+                                   module: module, fileCreated: nil, parentFolders: folders)
+    #expect(declared.vendor == "NoiseAsh" && declared.vendorSource == .metadata)
+
+    let bundleID = CatalogMetadata(name: "Echo", format: .vst3,
+                                   info: ["CFBundleIdentifier": "JP.CO.KORG.Echo", "Manufacturer": "Unknown"],
+                                   module: [:], fileCreated: nil, parentFolders: folders)
+    #expect(bundleID.vendor == "KORG" && bundleID.vendorSource == .bundleIdentifier)
+
+    let folder = CatalogMetadata(name: "Echo", format: .vst3,
+                                 info: ["CFBundleIdentifier": "com.example.arturia.echo", "Manufacturer": "N/A"],
+                                 module: [:], fileCreated: nil, parentFolders: folders)
+    #expect(folder.vendor == "Tokyo Dawn Labs" && folder.vendorSource == .folder("T.D.R."))
+    #expect(VendorCatalog.canonicalName("UADx") == "Universal Audio")
+    #expect(VendorCatalog.canonicalName("SSL Native") == "Solid State Logic")
+    #expect(VendorCatalog.canonicalName("Acoustica, Inc.") == "Acoustica")
+
+    let data = try JSONEncoder().encode(folder)
+    #expect(try JSONDecoder().decode(CatalogMetadata.self, from: data) == folder)
+    var older = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    older.removeValue(forKey: "vendorSource")
+    let decoded = try JSONDecoder().decode(CatalogMetadata.self, from: JSONSerialization.data(withJSONObject: older))
+    #expect(decoded.vendor == "Tokyo Dawn Labs" && decoded.vendorSource == nil)
+}
+
 @Test func organizedFilesStayScannableCannotBeTrashedFromJournalAndCanBeRestored() throws {
     let f = try Fixture(), plugin = try f.plugin(), vault = Vault(f.layout)
     let item = CatalogItem(try #require(scan(f.layout).plugins.first),
@@ -310,7 +384,7 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     let zipped = try f.plugin("Copper.vst3")
     _ = try f.plugin("Managed.vst3")
     let acqua = try f.plugin("SAND4.vst3")
-    let metadata = ["CFBundleIdentifier": "com.acusticaaudio.SAND4", "CFBundleExecutable": "Echo"]
+    let metadata = ["CFBundleIdentifier": "com.acusticaaudio.SAND4", "CFBundleExecutable": "Echo", "Manufacturer": "Studio Audio"]
     try PropertyListSerialization.data(fromPropertyList: metadata, format: .xml, options: 0)
         .write(to: acqua.appendingPathComponent("Contents/Info.plist"))
     try Data("asset".utf8).write(to: zipped.deletingLastPathComponent().appendingPathComponent("Copper.N2V"))
@@ -322,4 +396,57 @@ func systemTrashReceivesOnlyTheStagedFixture() throws {
     #expect(plan.skipped.contains { $0.contains("配套文件") })
     #expect(plan.skipped.contains { $0.contains("厂商管理") })
     #expect(plan.skipped.contains { $0.contains("安装器登记") })
+}
+
+@Test func catalogMetadataKeepsBundleBoundariesWhenReadingInfo() throws {
+    let f = try Fixture()
+    let target = try f.plugin("Private.vst3", at: f.root.appendingPathComponent("Outside"))
+    let candidate = try f.plugin("Linked metadata.vst3")
+    let contents = candidate.appendingPathComponent("Contents")
+    try f.fm.moveItem(at: contents, to: f.root.appendingPathComponent("Original"))
+    try f.fm.createSymbolicLink(at: contents, withDestinationURL: target.appendingPathComponent("Contents"))
+    let result = try #require(scan(f.layout).plugins.first)
+    #expect(result.path == candidate.path && result.bundleID.isEmpty && result.version == "—")
+}
+
+@Test func recoveryReconcilesMixedFilesAfterAnInterruptedCheckpoint() throws {
+    let f = try Fixture(), v = Vault(f.layout)
+    let first = try f.plugin("First.vst3"), second = try f.plugin("Second.vst3")
+    let batch = try v.stage([Candidate(first.path), Candidate(second.path)])
+    let originalRecord = try JSONEncoder().encode(batch)
+    let manifest = f.layout.store.appendingPathComponent("Batches/\(batch.id.uuidString)/manifest.json")
+    _ = try v.finish(batch.id, entries: [batch.entries[0].id], trash: false)
+    // Model a process exiting after a rename and before persisting its new checkpoint.
+    try originalRecord.write(to: manifest, options: .atomic)
+    let recovered = try #require(v.history().first)
+    #expect(recovered.entries.map(\.state) == [.restored, .stored])
+    let done = try v.finish(batch.id, entries: Set(recovered.entries.map(\.id)), trash: false)
+    #expect(done.entries.map(\.state) == [.restored, .restored])
+    #expect(try Identity.read(first.path) == batch.entries[0].identity)
+    #expect(try Identity.read(second.path) == batch.entries[1].identity)
+}
+
+@Test func catalogDateTermsPreserveInclusiveDayAndExclusiveAfterBoundary() throws {
+    let f = try Fixture()
+    _ = try f.plugin()
+    let row = try #require(scan(f.layout).plugins.first)
+    let day = try #require(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2024, month: 2, day: 29)))
+    let range = try #require(Calendar.current.dateInterval(of: .day, for: day))
+    #expect(CatalogItem(row, receiptDate: range.end.addingTimeInterval(-1)).matches("date:2024-02-29"))
+    #expect(!CatalogItem(row, receiptDate: range.end).matches("date:2024-02-29"))
+    #expect(CatalogItem(row, receiptDate: range.end).matches("晚于:2024-02-29"))
+    #expect(CatalogItem(row, receiptDate: range.start.addingTimeInterval(-1)).matches("before:2024-02-29"))
+    #expect(!CatalogItem(row, receiptDate: day).matches("date:2023-02-29"))
+    #expect(CatalogItem(row, receiptDate: day).matches("-date:2023-02-29"))
+}
+
+@Test func catalogTextMatchesIndividualSearchValuesAndPreservesUnicodeFolding() throws {
+    let f = try Fixture()
+    let file = try f.plugin("Résumé Delay.vst3")
+    let match = try #require(scan(f.layout).plugins.first { $0.path == file.path })
+    let row = CatalogItem(match)
+    #expect(row.matches(#""ＲＥＳＵＭＥ Delay""#))
+    #expect(row.matches("idécho") == false)
+    #expect(row.matches("id:test.echo"))
+    #expect(!row.matches("\"Résumé Delay\u{1f}test.echo\""))
 }

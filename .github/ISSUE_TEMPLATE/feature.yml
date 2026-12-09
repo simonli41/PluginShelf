@@ -1,0 +1,16 @@
+name: 功能建议 · Feature request
+description: 说明希望 PluginShelf 改善的使用场景
+body:
+  - type: textarea
+    id: workflow
+    attributes:
+      label: 使用场景 · Use case
+      description: 描述现在的操作过程，以及最希望改善的环节。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 期望结果 · Desired behavior
+    validations:
+      required: true

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct Receipt: Identifiable, Hashable, Sendable {
@@ -32,17 +33,28 @@ public struct PackageDetails: Sendable {
 
 public struct Receipts: Sendable {
     private let run: @Sendable ([String]) throws -> Data
-    public init() { run = { try Self.command($0) } }
-    init(query: @escaping @Sendable ([String]) throws -> Data) { run = query }
+    private let listing: ReceiptListing?
+
+    public init() {
+        self.init(receiptDirectory: URL(fileURLWithPath: "/private/var/db/receipts"), query: { try Self.command($0) })
+    }
+
+    init(receiptDirectory: URL? = nil, query: @escaping @Sendable ([String]) throws -> Data) {
+        run = query
+        listing = receiptDirectory.map(ReceiptListing.init)
+    }
     private static func command(_ arguments: [String]) throws -> Data {
         let process = Process(), pipe = Pipe()
+        let ended = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in ended.signal() }
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/pkgutil")
         process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         try process.run()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        ended.wait()
         guard process.terminationStatus == 0 else { throw ShelfError("pkgutil 查询失败：" + arguments.joined(separator: " ")) }
         return data
     }
@@ -59,58 +71,124 @@ public struct Receipts: Sendable {
         return Set(records.compactMap { $0["pkgid"] as? String })
     }
     static func paths(_ data: Data, base: String) throws -> [String] {
-        guard base.hasPrefix("/"), let list = String(data: data, encoding: .utf8) else { throw ShelfError("无法解析收据路径") }
+        guard let list = String(data: data, encoding: .utf8) else { throw ShelfError("无法解析收据路径") }
+        return try payloadPaths(list, base: base) { $0 }
+    }
+
+    private static func payloadPaths<T>(_ list: String, base: String, map: (String) -> T?) throws -> [T] {
+        guard base.hasPrefix("/") else { throw ShelfError("无法解析收据路径") }
         guard !base.split(separator: "/").contains("..") else { throw ShelfError("收据安装位置无效") }
         let root = "/" + base.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
         return try list.split(separator: "\n").compactMap { entry in
-            guard !entry.hasPrefix("/"), !entry.split(separator: "/").contains("..") else { throw ShelfError("收据包含异常相对路径") }
-            let relative = entry.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
-            if relative.isEmpty { return root }
-            return (root == "/" ? "" : root) + "/" + relative
+            let parts = entry.split(separator: "/")
+            guard !entry.hasPrefix("/"), !parts.contains("..") else { throw ShelfError("收据包含异常相对路径") }
+            let relative = parts.filter { $0 != "." }.joined(separator: "/")
+            return map(relative.isEmpty ? root : (root == "/" ? "" : root) + "/" + relative)
         }
     }
     private func paths(for id: String, base: String) throws -> [String] {
         try Self.paths(run(["--files", id]), base: base)
     }
-    public func discover(_ layout: Layout, progress: @Sendable (Int, Int) -> Void) throws -> ([Receipt], [String]) {
+    public func discover(_ layout: Layout, progress: @escaping @Sendable (Int, Int) -> Void) async throws -> ([Receipt], [String]) {
         guard let all = try PropertyListSerialization.propertyList(from: run(["--pkgs-plist"]), format: nil) as? [String] else {
             throw ShelfError("无法读取安装收据数据库")
         }
         let ids = all.filter { !$0.lowercased().hasPrefix("com.apple.") && !$0.hasPrefix("-") }.sorted()
-        var result: [Receipt] = [], warnings: [String] = []
+        let libraries = layout.libraries.map(\.path)
+        let previous = listing?.entries(for: libraries) ?? [:]
+        var resolved = Array<ReceiptQueryResult?>(repeating: nil, count: ids.count)
+        var missing: [Int] = []
         for (index, id) in ids.enumerated() {
             try Task.checkCancellation()
-            progress(index, ids.count)
-            do {
-                let meta = try dictionary(["--pkg-info-plist", id])
-                guard let location = meta["install-location"] as? String, meta["volume"] as? String == "/" else { continue }
-                let base = location.hasPrefix("/") ? location : "/" + location
-                let raw = try run(["--files", id])
-                // Discard non-audio receipts before allocating URLs for their payloads.
-                let extensions = Format.allCases.map { "." + $0.suffix }
-                guard let body = String(data: raw, encoding: .utf8),
-                      extensions.contains(where: { body.range(of: $0, options: .caseInsensitive) != nil ||
-                          base.lowercased().contains($0) }) else { continue }
-                let roots = Set(try Self.paths(raw, base: base).compactMap { path in
-                    bundleRoot(path, layout: layout, allowApps: false)
-                })
-                if !roots.isEmpty {
-                    result.append(Receipt(id: id, version: meta["pkg-version"] as? String ?? "—",
-                        date: (meta["install-time"] as? Double).map(Date.init(timeIntervalSince1970:)), base: base, plugins: roots.sorted()))
-                }
-            } catch { warnings.append(id + " · " + error.localizedDescription) }
+            let version = listing?.version(for: id)
+            if let entry = previous[id], entry.version == version {
+                resolved[index] = ReceiptQueryResult(receipt: entry.receipt, version: entry.version)
+            } else {
+                missing.append(index)
+            }
         }
-        progress(ids.count, ids.count)
+        var done = ids.count - missing.count
+        progress(done, ids.count)
+        try await withThrowingTaskGroup(of: (Int, ReceiptQueryResult).self) { group in
+            var pending = missing.makeIterator()
+            func enqueue() {
+                guard let index = pending.next() else { return }
+                let id = ids[index]
+                group.addTask {
+                    try Task.checkCancellation()
+                    return (index, autoreleasepool { readReceipt(id, layout: layout) })
+                }
+            }
+            // Limit concurrent system tools and large BOMs, including on Intel.
+            for _ in 0..<4 { enqueue() }
+            for try await (index, query) in group {
+                try Task.checkCancellation()
+                resolved[index] = query
+                done += 1
+                if done.isMultiple(of: 8) || done == ids.count { progress(done, ids.count) }
+                enqueue()
+            }
+        }
+        try Task.checkCancellation()
+        var current: [String: ReceiptListing.Entry] = [:]
+        var result: [Receipt] = [], warnings: [String] = []
+        for (id, entry) in zip(ids, resolved) {
+            guard let query = entry else { continue }
+            if let receipt = query.receipt { result.append(receipt) }
+            if let warning = query.warning { warnings.append(warning) }
+            if let version = query.version { current[id] = .init(version: version, receipt: query.receipt) }
+        }
+        listing?.save(current, for: libraries)
         return (result, warnings)
+    }
+
+    private struct ReceiptQueryResult: Sendable {
+        var receipt: Receipt?
+        var version: ReceiptListing.Version?
+        var warning: String?
+    }
+
+    private func readReceipt(_ id: String, layout: Layout) -> ReceiptQueryResult {
+        let version = listing?.version(for: id)
+        do {
+            let receipt = try pluginReceipt(id, layout: layout)
+            return ReceiptQueryResult(receipt: receipt, version: listing?.version(for: id) == version ? version : nil)
+        } catch {
+            return ReceiptQueryResult(warning: id + " · " + error.localizedDescription)
+        }
+    }
+
+    private func pluginReceipt(_ id: String, layout: Layout) throws -> Receipt? {
+        let meta = try dictionary(["--pkg-info-plist", id])
+        guard let location = meta["install-location"] as? String, meta["volume"] as? String == "/" else { return nil }
+        let base = location.hasPrefix("/") ? location : "/" + location
+        let raw = try run(["--files", id])
+        // Discard non-audio receipts before decomposing every payload path.
+        let foldedBase = base.lowercased()
+        guard let body = String(data: raw, encoding: .utf8) else { return nil }
+        let folded = body.lowercased()
+        guard pluginSuffixes.contains(where: { foldedBase.contains($0) || folded.range(of: $0, options: .literal) != nil })
+        else { return nil }
+        let libraries = layout.libraries.map { $0.path == "/" ? "/" : $0.path + "/" }
+        let roots = Set(try Self.payloadPaths(body, base: base) { path in
+            guard libraries.contains(where: path.hasPrefix) else { return nil as String? }
+            return bundleRoot(path, layout: layout, allowApps: false)
+        })
+        guard !roots.isEmpty else { return nil }
+        return Receipt(id: id, version: meta["pkg-version"] as? String ?? "—",
+                       date: (meta["install-time"] as? Double).map(Date.init(timeIntervalSince1970:)),
+                       base: base, plugins: roots.sorted())
     }
     static func validPreferenceID(_ id: String) -> Bool {
         !id.lowercased().hasPrefix("com.apple.") && id.contains(".") && !id.hasPrefix(".") &&
         id.range(of: "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)+$", options: .regularExpression) != nil
     }
+    private static let foreignBundleExtensions = Set(
+        ["app", "framework", "bundle", "appex", "plugin", "kext"] + Format.allCases.map(\.suffix)
+    )
     static func insideForeignBundle(_ path: String) -> Bool {
-        let markers = ["app", "framework", "bundle", "appex", "plugin", "kext"] + Format.allCases.map(\.suffix)
         return URL(fileURLWithPath: path).deletingLastPathComponent().pathComponents.contains {
-            markers.contains(($0 as NSString).pathExtension.lowercased())
+            foreignBundleExtensions.contains(($0 as NSString).pathExtension.lowercased())
         }
     }
     public func details(_ receipt: Receipt, layout: Layout) throws -> PackageDetails {
@@ -118,6 +196,7 @@ public struct Receipts: Sendable {
         let list = try paths(for: receipt.id, base: receipt.base)
         result.files = list
         for path in list {
+            try Task.checkCancellation()
             let root = bundleRoot(path, layout: layout, allowApps: true)
             let key = root ?? path
             guard seen.insert(key).inserted else { continue }
@@ -136,34 +215,128 @@ public struct Receipts: Sendable {
             } catch { result.retained.append("缺失或不可访问  " + key) }
         }
         let rootPaths = Set(receipt.plugins)
-        let installed = scan(layout).plugins
-        let identifiers = Set(installed.filter { rootPaths.contains($0.path) }.map(\.bundleID))
-        for id in identifiers where Self.validPreferenceID(id) {
-            let file = layout.libraries[0].appendingPathComponent("Preferences/" + id + ".plist")
-            guard !seen.contains(file.path), let node = try? Identity.read(file.path), node.isFile else { continue }
-            if installed.contains(where: { $0.bundleID == id && !rootPaths.contains($0.path) }) {
-                result.retained.append("其他在装插件使用此偏好标识  " + file.path)
-            } else {
-                result.candidates.append(try Candidate(file.path, role: .preference, receipt: receipt.id))
+        let checkPreferenceOwners = try rootPaths.contains { path in
+            try Task.checkCancellation()
+            return needsPreferenceOwnershipScan(path, layout: layout, excluding: seen)
+        }
+        if checkPreferenceOwners {
+            let installed = scan(layout).plugins
+            let identifiers = Set(installed.lazy.filter { rootPaths.contains($0.path) }.map(\.bundleID))
+            let otherIdentifiers = Set(installed.lazy.filter { !rootPaths.contains($0.path) }.map(\.bundleID))
+            for id in identifiers {
+                guard let file = preferenceFile(for: id, layout: layout, excluding: seen),
+                      let node = try? Identity.read(file.path), node.isFile else { continue }
+                if otherIdentifiers.contains(id) {
+                    result.retained.append("其他在装插件使用此偏好标识  " + file.path)
+                } else {
+                    result.candidates.append(try Candidate(file.path, role: .preference, receipt: receipt.id))
+                }
             }
         }
         result.candidates.sort { $0.path < $1.path }
         return result
     }
+
+    private func preferenceFile(for id: String, layout: Layout, excluding seen: Set<String>) -> URL? {
+        guard Self.validPreferenceID(id) else { return nil }
+        let file = layout.libraries[0].appendingPathComponent("Preferences/" + id + ".plist", isDirectory: false)
+        return seen.contains(file.path) ? nil : file
+    }
+
+    private func needsPreferenceOwnershipScan(_ path: String, layout: Layout, excluding seen: Set<String>) -> Bool {
+        guard layout.format(at: path) != nil else { return false }
+        do {
+            guard try Identity.read(path).isDirectory else { return false }
+            let bundle = URL(fileURLWithPath: path, isDirectory: true)
+            // The same no-follow read as scan() also rejects linked metadata folders.
+            guard let info = plist(bundle.appendingPathComponent("Contents/Info.plist", isDirectory: false)) else {
+                return true
+            }
+            guard let id = info["CFBundleIdentifier"] as? String,
+                  let file = preferenceFile(for: id, layout: layout, excluding: seen) else { return false }
+            return try Identity.read(file.path).isFile
+        } catch let error as POSIXError where error.code == .ENOENT || error.code == .ENOTDIR {
+            return false
+        } catch {
+            return true
+        }
+    }
 }
+
+private let pluginSuffixes = Format.allCases.map { "." + $0.suffix }
 
 // Return the outermost unit, including receipts that only mention a bundle's children.
 private func bundleRoot(_ path: String, layout: Layout, allowApps: Bool) -> String? {
-    let ext = Format.allCases.map { "." + $0.suffix }
     let components = path.split(separator: "/")
     guard let end = components.indices.first(where: { idx in
         let component = components[idx].lowercased()
-        return ext.contains(where: component.hasSuffix) || (allowApps && component.hasSuffix(".app"))
+        return pluginSuffixes.contains(where: component.hasSuffix) || (allowApps && component.hasSuffix(".app"))
     }) else { return nil }
     let candidate = "/" + components[...end].joined(separator: "/")
     return layout.format(at: candidate) != nil || (allowApps && layout.standalone(candidate)) ? candidate : nil
 }
 
+/// This cache is for the list and install dates. Details, ownership and removal still query pkgutil.
+private final class ReceiptListing: @unchecked Sendable {
+    struct Entry: Sendable {
+        let version: Version
+        let receipt: Receipt?
+    }
+
+    struct Version: Equatable, Sendable {
+        let info: FileVersion
+        let bom: FileVersion
+    }
+
+    struct FileVersion: Equatable, Sendable {
+        let device: Int32
+        let inode: UInt64
+        let size: Int64
+        let modifiedSeconds: Int
+        let modifiedNanos: Int
+        let changedSeconds: Int
+        let changedNanos: Int
+
+        init?(_ path: String) {
+            var info = stat()
+            guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+            device = info.st_dev
+            inode = info.st_ino
+            size = info.st_size
+            modifiedSeconds = info.st_mtimespec.tv_sec
+            modifiedNanos = info.st_mtimespec.tv_nsec
+            changedSeconds = info.st_ctimespec.tv_sec
+            changedNanos = info.st_ctimespec.tv_nsec
+        }
+    }
+
+    private let directory: String
+    private let lock = NSLock()
+    private var libraries: [String] = []
+    private var entries: [String: Entry] = [:]
+
+    init(_ directory: URL) { self.directory = directory.path }
+
+    func version(for id: String) -> Version? {
+        guard !id.isEmpty, id.utf8.count <= 249,
+              id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
+                                  (97...122).contains($0) || $0 == 45 || $0 == 46 || $0 == 95 }),
+              let info = FileVersion(directory + "/" + id + ".plist"),
+              let bom = FileVersion(directory + "/" + id + ".bom") else { return nil }
+        return Version(info: info, bom: bom)
+    }
+
+    func entries(for libraries: [String]) -> [String: Entry] {
+        lock.withLock { self.libraries == libraries ? entries : [:] }
+    }
+
+    func save(_ entries: [String: Entry], for libraries: [String]) {
+        lock.withLock {
+            self.libraries = libraries
+            self.entries = entries
+        }
+    }
+}
 
 extension Candidate {
     func accepts(_ owners: Set<String>) -> Bool {

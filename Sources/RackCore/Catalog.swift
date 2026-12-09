@@ -16,6 +16,7 @@ public enum PluginKind: String, CaseIterable, Codable, Sendable {
 
 public struct CatalogMetadata: Hashable, Codable, Sendable {
     public var vendor: String?
+    public var vendorSource: VendorSource?
     public var kind: PluginKind = .unknown
     public var tags: [String] = []
     public var family: String?
@@ -24,25 +25,31 @@ public struct CatalogMetadata: Hashable, Codable, Sendable {
     public var detectedVendor: String { vendor ?? "未识别" }
     public var detectedKind: PluginKind { kind }
 
-    init(name: String, format: Format, info: [String: Any], module: [String: Any], fileCreated: Date?) {
+    init(name: String, format: Format, info: [String: Any], module: [String: Any], fileCreated: Date?,
+         parentFolders: ArraySlice<String> = []) {
         self.fileCreated = fileCreated
         let au = format == .au ? (info["AudioComponents"] as? [[String: Any]] ?? []) : []
         let classes = (module["Classes"] as? [[String: Any]] ?? []).filter {
             ($0["Category"] as? String)?.lowercased() == "audio module class"
         }
         let factory = module["Factory Info"] as? [String: Any]
-        let declared = [
-            factory?["Vendor"] as? String,
-            classes.first?["Vendor"] as? String,
-            au.compactMap { component -> String? in
-                guard let label = component["name"] as? String, let colon = label.firstIndex(of: ":") else { return nil }
-                return String(label[..<colon])
-            }.first,
-            info["CFBundleVendor"] as? String,
-            info["Manufacturer"] as? String
-        ].compactMap { clean($0) }.first
-        let identifier = (info["CFBundleIdentifier"] as? String ?? "").lowercased()
-        vendor = canonicalVendor(declared, identifier: identifier)
+        let auVendors = au.compactMap { component -> String? in
+            guard let label = component["name"] as? String, let colon = label.firstIndex(of: ":") else { return nil }
+            return String(label[..<colon])
+        }
+        let declared = [factory?["Vendor"] as? String] + classes.map { $0["Vendor"] as? String } + auVendors
+            + [info["CFBundleVendor"] as? String, info["Manufacturer"] as? String]
+        if let name = declared.lazy.compactMap(VendorCatalog.declaredName).first {
+            vendor = name
+            vendorSource = .metadata
+        } else if let identifier = info["CFBundleIdentifier"] as? String,
+                  let name = VendorCatalog.name(forBundleIdentifier: identifier) {
+            vendor = name
+            vendorSource = .bundleIdentifier
+        } else if let inferred = VendorCatalog.nearestParent(in: parentFolders) {
+            vendor = inferred.name
+            vendorSource = inferred.source
+        }
         let kindCodes = Set(au.compactMap { ($0["type"] as? String)?.lowercased() })
         let groups = classes.compactMap { $0["Sub Categories"] as? [String] }
         let vst: [String] = groups.joined().flatMap { category in
@@ -68,35 +75,19 @@ private func clean(_ value: String?) -> String? {
     return value
 }
 
-private func canonicalVendor(_ declared: String?, identifier: String) -> String? {
-    let brands: [(String, [String])] = [
-        ("Acustica Audio", ["acustica", "acusticaaudio", "acustica-audio"]), ("FabFilter", ["fabfilter"]),
-        ("Native Instruments", ["native-instruments", "nativeinstruments"]), ("iZotope", ["izotope"]),
-        ("Waves", ["wavesaudio", "waves"]), ("Valhalla DSP", ["valhalladsp"]),
-        ("Soundtoys", ["soundtoys"]), ("Universal Audio", ["uaudio", "universalaudio"]),
-        ("Arturia", ["arturia"]), ("MeldaProduction", ["meldaproduction"]),
-        ("Plugin Alliance", ["plugin-alliance", "pluginalliance"]), ("Celemony", ["celemony"])
-    ]
-    let identifiers = identifier.split(separator: ".").prefix(3).map(String.init)
-    let name = declared.map { folded($0).filter(\.isLetter) }
-    for (brand, aliases) in brands {
-        if identifiers.contains(where: aliases.contains) || name == folded(brand).filter(\.isLetter) { return brand }
-    }
-    return declared
-}
+private let acquaPattern = try! NSRegularExpression(pattern: #"(?i)^([A-Z][A-Z -]*?)(?:[ _-]*([0-9]+(?:\.[0-9]+)*))?((?:[ _-]*(?:ZERO[ _-]*LATENCY|ZL|COMP(?:RESSOR)?|PRE(?:AMP)?|EQ|STRIP))*)$"#)
+private let acquaSeparators = CharacterSet(charactersIn: " _-")
 
 private func acquaFamily(_ name: String) -> (String, String?) {
-    let expression = #"(?i)^([A-Z][A-Z -]*?)(?:[ _-]*([0-9]+(?:\.[0-9]+)*))?((?:[ _-]*(?:ZERO[ _-]*LATENCY|ZL|COMP(?:RESSOR)?|PRE(?:AMP)?|EQ|STRIP))*)$"#
-    guard let regex = try? NSRegularExpression(pattern: expression),
-          let match = regex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+    guard let match = acquaPattern.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
           let stemRange = Range(match.range(at: 1), in: name) else { return (name, nil) }
-    let stem = name[stemRange].trimmingCharacters(in: CharacterSet(charactersIn: " _-"))
+    let stem = name[stemRange].trimmingCharacters(in: acquaSeparators)
     guard stem.count >= 3 else { return (name, nil) }
     let number = Range(match.range(at: 2), in: name).map { String(name[$0]) }
     let suffix = Range(match.range(at: 3), in: name).map { String(name[$0]) } ?? ""
     // With no explicit separator or release number, keep ambiguous alphabetic names intact.
     guard number != nil || suffix.first.map({ " _-".contains($0) }) == true else { return (name, nil) }
-    let mode = suffix.trimmingCharacters(in: CharacterSet(charactersIn: " _-")).uppercased()
+    let mode = suffix.trimmingCharacters(in: acquaSeparators).uppercased()
     return (stem.uppercased(), [number.map { "版本 " + $0 }, mode.isEmpty ? nil : mode].compactMap { $0 }.joined(separator: " · "))
 }
 
@@ -114,9 +105,10 @@ public struct CatalogOverride: Hashable, Codable, Sendable {
     public var isEmpty: Bool { vendor == nil && kind == nil && family == nil }
 }
 
-public struct CatalogItem: Identifiable, Sendable {
+public struct CatalogItem: Identifiable, Equatable, Sendable {
     public let plugin: Plugin
     public let vendor: String
+    public let vendorSource: VendorSource?
     public let kind: PluginKind
     public let family: String
     public let variant: String?
@@ -125,16 +117,35 @@ public struct CatalogItem: Identifiable, Sendable {
     public var id: String { plugin.id }
     public var date: Date? { receiptDate ?? plugin.metadata?.fileCreated }
     public var dateSource: String { receiptDate != nil ? "安装收据" : date != nil ? "文件创建时间" : "无日期记录" }
-    public var familyKey: String { folded(vendor) + "\u{1f}" + folded(family) }
+    public let familyKey: String
+    public let canonicalVendor: String
+    fileprivate static let searchSeparator = "\u{1f}"
+    fileprivate let searchableText: String
 
     public init(_ plugin: Plugin, receiptDate: Date? = nil, override: CatalogOverride? = nil, favorite: Bool = false,
                 relatedKind: PluginKind? = nil) {
         self.plugin = plugin; self.receiptDate = receiptDate; self.favorite = favorite
         vendor = override?.vendor ?? plugin.metadata?.vendor ?? "未识别"
+        vendorSource = override?.vendor == nil ? plugin.metadata?.vendorSource : .manual
         let detectedKind = plugin.metadata?.kind ?? .unknown
         kind = override?.kind ?? (detectedKind == .unknown ? relatedKind ?? .unknown : detectedKind)
         family = override?.family ?? plugin.metadata?.family ?? plugin.name
+        familyKey = folded(vendor) + "\u{1f}" + folded(family)
+        canonicalVendor = VendorCatalog.canonicalName(vendor)
         variant = plugin.metadata?.variant
+        searchableText = folded(Self.searchValues(plugin, vendor: vendor, family: family, kind: kind, variant: variant)
+                                     .joined(separator: Self.searchSeparator))
+    }
+
+    fileprivate func matchesText(_ value: String, literalSeparator: Bool) -> Bool {
+        if !literalSeparator { return searchableText.contains(value) }
+        return Self.searchValues(plugin, vendor: vendor, family: family, kind: kind, variant: variant)
+            .contains { folded($0).contains(value) }
+    }
+
+    private static func searchValues(_ plugin: Plugin, vendor: String, family: String, kind: PluginKind, variant: String?) -> [String] {
+        [plugin.name, plugin.bundleID, plugin.path, plugin.version, plugin.format.rawValue, vendor, family, variant ?? "", kind.rawValue]
+            + kind.synonyms + (plugin.metadata?.tags ?? [])
     }
 
     public func matches(_ query: String) -> Bool {
@@ -144,9 +155,64 @@ public struct CatalogItem: Identifiable, Sendable {
 
 public struct CatalogQuery {
     private struct Term {
-        let field: String
+        enum Target {
+            case all, vendor, vendorAlias(String), kind(Set<PluginKind>), format(Set<Format>)
+            case version, family, path, identifier
+            case date(DateInterval?, ComparisonResult)
+        }
+
+        let target: Target
         let value: String
         let negative: Bool
+        let literalSeparator: Bool
+
+        init(field: String, value: String, negative: Bool) {
+            self.negative = negative
+            switch field {
+            case "vendor", "厂家", "厂商":
+                target = VendorCatalog.recognizedName(value).map(Target.vendorAlias) ?? .vendor
+            case "type", "类型":
+                target = .kind(Set(PluginKind.allCases.filter { kind in
+                    folded(kind.rawValue).contains(value) || kind.synonyms.contains { folded($0).contains(value) }
+                }))
+            case "format", "格式":
+                target = .format(Set(Format.allCases.filter { folded($0.rawValue).contains(value) }))
+            case "version", "版本": target = .version
+            case "family", "产品": target = .family
+            case "path", "路径": target = .path
+            case "id": target = .identifier
+            case "after", "晚于": target = .date(dayInterval(value), .orderedDescending)
+            case "before", "早于": target = .date(dayInterval(value), .orderedAscending)
+            case "date", "日期": target = .date(dayInterval(value), .orderedSame)
+            default: target = .all
+            }
+            if case .all = target, !field.isEmpty { self.value = field + ":" + value }
+            else { self.value = value }
+            literalSeparator = self.value.contains(CatalogItem.searchSeparator)
+        }
+
+        func matches(_ item: CatalogItem) -> Bool {
+            let plugin = item.plugin
+            func contains(_ input: String) -> Bool { folded(input).contains(value) }
+            switch target {
+            case .vendor: return contains(item.vendor)
+            case .vendorAlias(let name): return item.canonicalVendor == name
+            case .kind(let kinds): return kinds.contains(item.kind)
+            case .format(let formats): return formats.contains(plugin.format)
+            case .version: return contains(plugin.version) || contains(item.variant ?? "")
+            case .family: return contains(item.family)
+            case .path: return contains(plugin.path)
+            case .identifier: return contains(plugin.bundleID)
+            case let .date(threshold, comparison):
+                guard let threshold, let date = item.date else { return false }
+                switch comparison {
+                case .orderedAscending: return date < threshold.start
+                case .orderedDescending: return date >= threshold.end
+                case .orderedSame: return date >= threshold.start && date < threshold.end
+                }
+            case .all: return item.matchesText(value, literalSeparator: literalSeparator)
+            }
+        }
     }
     private let terms: [Term]
 
@@ -171,40 +237,12 @@ public struct CatalogQuery {
     }
 
     public func matches(_ item: CatalogItem) -> Bool {
-        let p = item.plugin
-        let all = [p.name, p.bundleID, p.path, p.version, p.format.rawValue, item.vendor, item.family,
-                   item.variant ?? "", item.kind.rawValue] + item.kind.synonyms + (p.metadata?.tags ?? [])
-        return terms.allSatisfy { term in
-            let fields: [String]
-            switch term.field {
-            case "vendor", "厂家", "厂商": fields = [item.vendor]
-            case "type", "类型": fields = [item.kind.rawValue] + item.kind.synonyms
-            case "format", "格式": fields = [p.format.rawValue]
-            case "version", "版本": fields = [p.version, item.variant ?? ""]
-            case "family", "产品": fields = [item.family]
-            case "path", "路径": fields = [p.path]
-            case "id": fields = [p.bundleID]
-            case "after", "before", "date", "晚于", "早于", "日期":
-                guard let date = item.date, let threshold = day(term.value) else { return term.negative }
-                let calendar = Calendar.current
-                let comparison = calendar.compare(date, to: threshold, toGranularity: .day)
-                let matched: Bool
-                switch term.field {
-                case "after", "晚于": matched = comparison == .orderedDescending
-                case "before", "早于": matched = comparison == .orderedAscending
-                default: matched = comparison == .orderedSame
-                }
-                return matched != term.negative
-            case "": fields = all
-            default: return all.contains { folded($0).contains(term.field + ":" + term.value) } != term.negative
-            }
-            return fields.contains { folded($0).contains(term.value) } != term.negative
-        }
+        terms.allSatisfy { $0.matches(item) != $0.negative }
     }
 }
 
 
-private func day(_ input: String) -> Date? {
+private func dayInterval(_ input: String) -> DateInterval? {
     let parts = input.split(separator: "-", omittingEmptySubsequences: false)
     guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
           let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
@@ -214,5 +252,5 @@ private func day(_ input: String) -> Date? {
           calendar.component(.year, from: date) == year,
           calendar.component(.month, from: date) == month,
           calendar.component(.day, from: date) == day else { return nil }
-    return date
+    return Calendar.current.dateInterval(of: .day, for: date)
 }

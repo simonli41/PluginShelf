@@ -35,10 +35,19 @@ public struct Identity: Codable, Equatable, Sendable {
     let nanos: Int
     let mode: UInt16
     static func read(_ path: String) throws -> Self {
-        var s = stat()
-        guard lstat(path, &s) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        return Self(device: s.st_dev, inode: s.st_ino, seconds: s.st_mtimespec.tv_sec,
-                    nanos: s.st_mtimespec.tv_nsec, mode: s.st_mode)
+        Self(try status(at: path))
+    }
+    fileprivate static func status(at path: String) throws -> stat {
+        var metadata = stat()
+        guard lstat(path, &metadata) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return metadata
+    }
+    fileprivate init(_ metadata: stat) {
+        device = metadata.st_dev
+        inode = metadata.st_ino
+        seconds = metadata.st_mtimespec.tv_sec
+        nanos = metadata.st_mtimespec.tv_nsec
+        mode = metadata.st_mode
     }
     var isLink: Bool { mode & S_IFMT == S_IFLNK }
     var isDirectory: Bool { mode & S_IFMT == S_IFDIR }
@@ -63,34 +72,58 @@ public struct Layout: Sendable {
     public let libraries: [URL]
     public let applications: URL
     public let store: URL
+    let standardHostRoots: [String]
+    private let formatDirectories: [FormatDirectory]
+    private let supportPrefixes: [String]
+
     public init(user: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library"),
                 system: URL = URL(fileURLWithPath: "/Library"),
                 applications: URL = URL(fileURLWithPath: "/Applications"), store: URL? = nil) {
         self.libraries = [user, system]
         self.applications = applications
         self.store = store ?? libraries[0].appendingPathComponent("Application Support/PluginShelf")
+        let directories = libraries.map { library in
+            Format.allCases.map { library.appendingPathComponent($0.directory).path }
+        }
+        standardHostRoots = directories.flatMap { $0 }
+        formatDirectories = Format.allCases.enumerated().map { index, format in
+            FormatDirectory(format: format, suffix: "." + format.suffix, prefixes: directories.map { $0[index] + "/" })
+        }
+        supportPrefixes = libraries.flatMap { library in
+            ["Audio/Presets", "Audio/Impulse Responses", "Audio/Sounds", "Application Support", "Preferences", "Documentation"]
+                .map { library.appendingPathComponent($0).path + "/" }
+        }
     }
     public func root(_ format: Format, user: Bool) -> URL {
         libraries[user ? 0 : 1].appendingPathComponent(format.directory)
     }
     func format(at path: String) -> Format? {
-        Format.allCases.first { format in
-            path.lowercased().hasSuffix("." + format.suffix) && libraries.contains {
-                below(path, $0.appendingPathComponent(format.directory).path)
-            }
-        }
+        guard let directory = pluginDirectory(for: path), directory.prefixes.contains(where: path.hasPrefix)
+        else { return nil }
+        return directory.format
+    }
+    func matchesPluginPath(_ path: String, extraRoots: [String]) -> Bool {
+        guard let directory = pluginDirectory(for: path) else { return false }
+        return directory.prefixes.contains(where: path.hasPrefix) || extraRoots.contains { below(path, $0) }
     }
     func supportFile(_ path: String) -> Bool {
-        let protected = Format.allCases.flatMap { [root($0, user: true).path, root($0, user: false).path] }
-        guard !protected.contains(where: { $0 == path || below($0, path) }) else { return false }
-        return libraries.contains { lib in
-            ["Audio/Presets", "Audio/Impulse Responses", "Audio/Sounds", "Application Support", "Preferences", "Documentation"].contains {
-                below(path, lib.appendingPathComponent($0).path)
-            }
-        } && !below(path, store.path) && path != store.path
+        let parentPrefix = path + "/"
+        guard !standardHostRoots.contains(where: { $0 == path || $0.hasPrefix(parentPrefix) }) else { return false }
+        return supportPrefixes.contains(where: path.hasPrefix) && !below(path, store.path) && path != store.path
     }
     func standalone(_ path: String) -> Bool {
         below(path, applications.path) && path.lowercased().hasSuffix(".app")
+    }
+
+    private struct FormatDirectory: Sendable {
+        let format: Format
+        let suffix: String
+        let prefixes: [String]
+    }
+
+    private func pluginDirectory(for path: String) -> FormatDirectory? {
+        let name = path.lowercased()
+        return formatDirectories.first { name.hasSuffix($0.suffix) }
     }
 }
 
@@ -116,8 +149,10 @@ public func scan(_ layout: Layout) -> Inventory {
     var result = Inventory()
     let fm = FileManager.default
     for user in [true, false] {
+        let scope = user ? "当前用户" : "全机"
         for format in Format.allCases {
             let root = layout.root(format, user: user)
+            let suffix = format.suffix
             do {
                 try plainAncestors(root)
                 let identity = try Identity.read(root.path)
@@ -128,25 +163,33 @@ public func scan(_ layout: Layout) -> Inventory {
                 options: [.skipsHiddenFiles], errorHandler: { url, error in
                     result.warnings.append(url.path + " · " + error.localizedDescription); return true
                 }) else { result.warnings.append("未能读取 " + root.path); continue }
+            let rootDepth = root.pathComponents.count
             for case let url as URL in walker {
-                guard let node = try? Identity.read(url.path) else { continue }
+                let path = url.path
+                guard let status = try? Identity.status(at: path) else { continue }
+                let node = Identity(status)
                 let ext = url.pathExtension.lowercased()
-                guard ext == format.suffix else {
+                guard ext == suffix else {
                     if node.isLink || ["app", "bundle", "framework"].contains(ext) { walker.skipDescendants() }
                     continue
                 }
                 walker.skipDescendants()
                 guard node.isDirectory || node.isFile || node.isLink else { continue }
-                let info = node.isDirectory ? (plist(url.appendingPathComponent("Contents/Info.plist")) ?? [:]) : [:]
-                let module = node.isDirectory && format == .vst3 ? (vstModule(url) ?? [:]) : [:]
-                let name = url.deletingPathExtension().lastPathComponent
-                let created = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
-                let metadata = CatalogMetadata(name: name, format: format, info: info, module: module, fileCreated: created)
-                result.plugins.append(Plugin(path: url.path, name: name,
-                    format: format, scope: user ? "当前用户" : "全机",
-                    version: (info["CFBundleShortVersionString"] ?? info["CFBundleVersion"]) as? String ?? (module["Version"] as? String ?? "—"),
-                    bundleID: info["CFBundleIdentifier"] as? String ?? "",
-                    modified: Date(timeIntervalSince1970: Double(node.seconds) + Double(node.nanos) / 1e9), link: node.isLink, metadata: metadata))
+                result.plugins.append(autoreleasepool {
+                    let info = node.isDirectory ? (plist(atPath: path + "/Contents/Info.plist") ?? [:]) : [:]
+                    let module = node.isDirectory && format == .vst3 ? (vstModule(in: path) ?? [:]) : [:]
+                    let name = url.deletingPathExtension().lastPathComponent
+                    let created = creationDate(status.st_birthtimespec, fallback: url)
+                    let parentFolders = url.pathComponents.dropFirst(rootDepth).dropLast()
+                    let metadata = CatalogMetadata(name: name, format: format, info: info, module: module,
+                                                   fileCreated: created, parentFolders: parentFolders)
+                    return Plugin(path: path, name: name, format: format, scope: scope,
+                                  version: (info["CFBundleShortVersionString"] ?? info["CFBundleVersion"]) as? String
+                                      ?? (module["Version"] as? String ?? "—"),
+                                  bundleID: info["CFBundleIdentifier"] as? String ?? "",
+                                  modified: Date(timeIntervalSince1970: Double(node.seconds) + Double(node.nanos) / 1e9),
+                                  link: node.isLink, metadata: metadata)
+                })
             }
         }
     }
@@ -155,19 +198,42 @@ public func scan(_ layout: Layout) -> Inventory {
     return result
 }
 
-private func metadataFile(_ url: URL) -> Data? {
-    guard (try? plainAncestors(url)) != nil, let node = try? Identity.read(url.path), node.isFile,
-          let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
-          size.intValue <= 4 * 1024 * 1024, let data = try? Data(contentsOf: url) else { return nil }
+private func creationDate(_ birth: timespec, fallback url: URL) -> Date? {
+    // A volume can omit birth time. Preserve the URL query for that case.
+    guard birth.tv_sec != 0 || birth.tv_nsec != 0 else {
+        return try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
+    }
+    return Date(timeIntervalSinceReferenceDate: Double(birth.tv_sec) - Date.timeIntervalBetween1970AndReferenceDate
+                + Double(birth.tv_nsec) * 1e-9)
+}
+
+private func metadataFile(_ path: String) -> Data? {
+    let limit = 4 * 1024 * 1024
+    // The descriptor pins the inspected file and rejects links in the entire path in one open.
+    let descriptor = open(path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+    guard descriptor >= 0 else { return nil }
+    let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    defer { try? file.close() }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+          info.st_size >= 0, info.st_size <= limit,
+          let data = try? file.read(upToCount: Int(info.st_size) + 1), data.count <= limit else { return nil }
     return data
 }
+
 func plist(_ url: URL) -> [String: Any]? {
-    guard let data = metadataFile(url) else { return nil }
+    plist(atPath: url.path)
+}
+private func plist(atPath path: String) -> [String: Any]? {
+    guard let data = metadataFile(path) else { return nil }
     return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
 }
 func vstModule(_ url: URL) -> [String: Any]? {
+    vstModule(in: url.path)
+}
+private func vstModule(in path: String) -> [String: Any]? {
     for suffix in ["Contents/Resources/moduleinfo.json", "Contents/moduleinfo.json"] {
-        guard let data = metadataFile(url.appendingPathComponent(suffix)) else { continue }
+        guard let data = metadataFile(path + "/" + suffix) else { continue }
         if let value = (try? JSONSerialization.jsonObject(with: data, options: .json5Allowed)) as? [String: Any] {
             return value
         }
@@ -176,21 +242,52 @@ func vstModule(_ url: URL) -> [String: Any]? {
 }
 
 public struct Snapshot: Codable, Sendable {
+    public struct Change: Identifiable, Sendable {
+        public enum Kind: Sendable {
+            case added, removed, modified(from: String, to: String)
+        }
+
+        public let path: String
+        public let kind: Kind
+        public var id: String { path }
+
+        fileprivate var summary: String {
+            switch kind {
+            case .added: return "＋ 新增  " + path
+            case .removed: return "− 移除  " + path
+            case .modified(let from, let to): return "≈ 变更  " + path + "  (" + from + " → " + to + ")"
+            }
+        }
+    }
+
     public let date: Date
     public let plugins: [Plugin]
     public init(_ plugins: [Plugin]) { date = Date(); self.plugins = plugins }
     public func changes(from old: Snapshot) -> [String] {
-        let before = Dictionary(uniqueKeysWithValues: old.plugins.map { ($0.path, $0) })
-        let after = Dictionary(uniqueKeysWithValues: plugins.map { ($0.path, $0) })
-        return Set(before.keys).union(after.keys).sorted().compactMap { path in
-            switch (before[path], after[path]) {
-            case (nil, .some): return "＋ 新增  " + path
-            case (.some, nil): return "− 移除  " + path
-            case let (a?, b?) where a.name != b.name || a.format != b.format || a.scope != b.scope ||
-                a.version != b.version || a.bundleID != b.bundleID || a.modified != b.modified || a.link != b.link: return "≈ 变更  " + path + "  (" + a.version + " → " + b.version + ")"
-            default: return nil
+        changeEntries(from: old).map(\.summary)
+    }
+
+    public func changeEntries(from old: Snapshot) -> [Change] {
+        var remaining: [String: Int] = [:]
+        remaining.reserveCapacity(old.plugins.count)
+        for index in old.plugins.indices { remaining[old.plugins[index].path] = index }
+        var visited = Set<String>()
+        visited.reserveCapacity(plugins.count)
+        var changes: [Change] = []
+        for current in plugins.reversed() where visited.insert(current.path).inserted {
+            guard let index = remaining.removeValue(forKey: current.path) else {
+                changes.append(Change(path: current.path, kind: .added))
+                continue
+            }
+            let prior = old.plugins[index]
+            if prior.name != current.name || prior.format != current.format || prior.scope != current.scope ||
+                prior.version != current.version || prior.bundleID != current.bundleID ||
+                prior.modified != current.modified || prior.link != current.link {
+                changes.append(Change(path: current.path, kind: .modified(from: prior.version, to: current.version)))
             }
         }
+        changes.append(contentsOf: remaining.keys.map { Change(path: $0, kind: .removed) })
+        return changes.sorted { $0.path < $1.path }
     }
 }
 

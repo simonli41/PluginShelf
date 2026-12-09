@@ -98,7 +98,10 @@ public struct Organizer: Sendable {
             throw ShelfError("插件包入口无效")
         }
         let name = folded(source.deletingPathExtension().lastPathComponent)
-        guard metadata.vendor != "Acustica Audio", metadata.vendor != "Waves", !name.contains("waveshell") else {
+        let bundleVendor = (info["CFBundleIdentifier"] as? String).flatMap(VendorCatalog.name(forBundleIdentifier:))
+        let fixedVendors: Set<String> = ["Acustica Audio", "Waves"]
+        guard fixedVendors.isDisjoint(with: [metadata.vendor, bundleVendor].compactMap { $0 }),
+              !name.contains("waveshell") else {
             throw ShelfError("厂商管理的组件或共享插件壳保留原位")
         }
         let siblings = try fm.contentsOfDirectory(atPath: source.deletingLastPathComponent().path)

@@ -1,149 +1,54 @@
-import RackCore
+import AppKit
 import SwiftUI
 
 enum ShelfAppearance: String, CaseIterable, Identifiable {
-    // Preserve saved choices from the preceding interface.
-    case light = "浅色"
-    case studio = "工作室深色"
-    case system = "跟随系统"
+    case system, light, dark
 
+    static let storageKey = "shelfAppearanceMode"
     var id: Self { self }
+
     var title: String {
         switch self {
-        case .light: return "象牙白"
-        case .studio: return "黑面板"
-        case .system: return rawValue
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
         }
     }
-    var scheme: ColorScheme? {
+
+    var symbol: String {
         switch self {
-        case .light: return .light
-        case .studio: return .dark
-        case .system: return nil
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max"
+        case .dark: return "moon"
+        }
+    }
+
+    @MainActor func apply() {
+        switch self {
+        case .system: NSApplication.shared.appearance = nil
+        case .light: NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         }
     }
 }
 
-struct ShelfPalette {
-    let dark: Bool
-
-    init(_ scheme: ColorScheme) { dark = scheme == .dark }
-
-    var canvas: Color { dark ? Color(hex: 0x26221E) : Color(hex: 0xE2D9CB) }
-    var panel: Color { dark ? Color(hex: 0x302A25) : Color(hex: 0xF7F1E6) }
-    var inset: Color { dark ? Color(hex: 0x211D1A) : Color(hex: 0xE9DFCE) }
-    var metal: ShelfMetalFinish { dark ? .blackened : .aluminum }
-    var bezel: Color { dark ? Color(hex: 0x575044) : Color(hex: 0xB6A58C) }
-    var ink: Color { dark ? Color(hex: 0xF0E5D4) : Color(hex: 0x30271F) }
-    var muted: Color { dark ? Color(hex: 0xBDB2A3) : Color(hex: 0x675A4C) }
-    var accent: Color { dark ? Color(hex: 0xD7B284) : Color(hex: 0x725031) }
-    var green: Color { dark ? Color(hex: 0xB3BF9B) : Color(hex: 0x425C47) }
-    var oxblood: Color { dark ? Color(hex: 0xDDB29F) : Color(hex: 0x75453A) }
-    var walnutInk: Color { Color(hex: 0xF2E4D2) }
-    var walnutMuted: Color { Color(hex: 0xD6C3AB) }
-    var brassInk: Color { Color(hex: 0x302318) }
-
-    func kind(_ kind: PluginKind) -> Color {
-        switch kind {
-        case .effect: return accent
-        case .instrument: return green
-        case .midi, .mixed: return oxblood
-        case .unknown: return muted
-        }
-    }
-
-    func kindSymbol(_ kind: PluginKind) -> String {
-        switch kind {
-        case .effect: return "dial.medium"
-        case .instrument: return "pianokeys"
-        case .midi: return "music.note.list"
-        case .mixed: return "square.stack"
-        case .unknown: return "waveform"
-        }
+extension View {
+    func shelfAppearance(_ choice: ShelfAppearance) -> some View {
+        // A presentation-level preferredColorScheme can retain its last override after switching to nil.
+        // Let windows and sheets inherit the one application appearance, including live system changes.
+        onChange(of: choice, initial: true) { _, choice in choice.apply() }
     }
 }
 
-extension Color {
-    init(hex: UInt32) {
-        self.init(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255)
-    }
-}
-
-struct ShelfWalnut: View {
-    var body: some View {
-        LinearGradient(colors: [Color(hex: 0x533A2D), Color(hex: 0x382922)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            .overlay {
-                Canvas { context, size in
-                    guard size.width > 0 && size.height > 0 else { return }
-                    for index in 0..<38 {
-                        let x = size.width * Double(index) / 37
-                        let offset = Double(index % 5 - 2) * 2.2
-                        var grain = Path()
-                        grain.move(to: CGPoint(x: x, y: 0))
-                        grain.addCurve(to: CGPoint(x: x + offset, y: size.height),
-                                       control1: CGPoint(x: x - offset, y: size.height * 0.34),
-                                       control2: CGPoint(x: x + offset * 2, y: size.height * 0.72))
-                        context.stroke(grain, with: .color(index.isMultiple(of: 3) ? .white.opacity(0.035) : .black.opacity(0.09)),
-                                       lineWidth: index.isMultiple(of: 4) ? 2 : 0.6)
-                    }
-                }
-            }
-            .overlay(alignment: .trailing) {
-                Rectangle().fill(.black.opacity(0.48)).frame(width: 2)
-            }
-            .accessibilityHidden(true)
-    }
-}
-
-struct ShelfMark: View {
-    private let heights = [6.0, 13.0, 19.0, 12.0, 7.0]
+struct ShelfAppearancePicker: View {
+    @Binding var selection: ShelfAppearance
 
     var body: some View {
-        HStack(spacing: 2.5) {
-            ForEach(heights.indices, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 0.6)
-                    .fill(Color(hex: 0x493525))
-                    .frame(width: 2.3, height: heights[index])
+        Picker("外观", selection: $selection) {
+            ForEach(ShelfAppearance.allCases) { appearance in
+                Label(appearance.title, systemImage: appearance.symbol).tag(appearance)
             }
         }
-        .frame(width: 33, height: 33)
-        .background { ShelfMetalFace(finish: .brass) }
-        .accessibilityHidden(true)
-    }
-}
-
-struct ShelfKeyStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.colorScheme) private var scheme
-
-    var active = false
-    var prominent = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        let palette = ShelfPalette(scheme)
-        let locked = !isEnabled
-        let pressed = configuration.isPressed || active
-        let brass = prominent && !locked
-        configuration.label
-            .font(.system(size: prominent ? 12 : 11, weight: prominent ? .semibold : .medium))
-            .foregroundStyle(locked ? palette.muted : brass ? palette.brassInk : palette.ink)
-            .padding(.horizontal, prominent ? 13 : 8)
-            .frame(height: prominent ? 31 : 25)
-            .background {
-                ShelfMetalFace(finish: brass ? .brass : palette.metal, radius: 4, recessed: pressed || locked)
-            }
-            .offset(y: configuration.isPressed ? 0.7 : 0)
-            .opacity(locked ? 0.62 : 1)
-    }
-}
-
-struct ShelfFormatBadge: View {
-    @Environment(\.colorScheme) private var scheme
-    let format: Format
-
-    var body: some View {
-        let palette = ShelfPalette(scheme)
-        Text(format.rawValue).font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(palette.muted)
+        .pickerStyle(.inline)
     }
 }

@@ -1,0 +1,66 @@
+import InstallerShelfWorkflow
+import SwiftUI
+
+struct InstallerFeedback: View {
+    @EnvironmentObject private var model: ShelfModel
+    @Environment(\.shelfColors) private var colors
+
+    var body: some View {
+        if let notice = model.notice {
+            HStack(spacing: 8) {
+                let summary = notice.issues.isEmpty ? notice.title : "\(notice.title) · \(notice.issues.count) 项需处理"
+                Label(summary, systemImage: notice.issues.isEmpty ? "checkmark.circle" : "exclamationmark.circle")
+                    .shelfType(.label)
+                    .foregroundStyle(notice.issues.isEmpty ? colors.onSecondaryContainer : colors.onRoseContainer)
+                if let batchID = notice.batchID {
+                    Button("撤销本次", systemImage: "arrow.uturn.backward") { model.restore(batchID: batchID) }
+                        .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
+                        .disabled(model.busy != nil || model.snapshot?.journalWarning != nil)
+                }
+                if !notice.issues.isEmpty {
+                    Button("查看详情") { model.presentedIssues = notice }
+                        .buttonStyle(ShelfButtonStyle(.quiet, compact: true))
+                }
+                Spacer(minLength: 0)
+                Button("关闭提示", systemImage: "xmark") { model.dismissNotice() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(ShelfButtonStyle(.quiet, compact: true, iconOnly: true))
+            }
+            .padding(.leading, 12).padding(.trailing, 4)
+            .background(notice.issues.isEmpty ? colors.secondaryContainer : colors.roseContainer,
+                        in: RoundedRectangle(cornerRadius: ShelfMetrics.insetRadius))
+        }
+    }
+}
+
+struct InstallerIssueSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.shelfColors) private var colors
+    let notice: ShelfNotice
+
+    var body: some View {
+        ShelfSheet(title: notice.title) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 11) {
+                    ForEach(notice.issues) { issue in
+                        VStack(alignment: .leading, spacing: 3) {
+                            if !issue.item.isEmpty { Text(issue.item).shelfType(.control) }
+                            Text(issue.message).shelfType(.body).foregroundStyle(colors.muted)
+                        }
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .modifier(ShelfCard(radius: ShelfMetrics.insetRadius))
+                    }
+                }
+            }
+            .frame(maxHeight: min(320, CGFloat(100 * notice.issues.count)))
+            HStack {
+                Spacer()
+                Button("完成") { dismiss() }.buttonStyle(ShelfButtonStyle(.filled))
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .frame(width: 498)
+    }
+}

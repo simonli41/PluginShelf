@@ -10,31 +10,49 @@ build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
 bundle="$build_dir/PluginShelf.app"
 output="${DIST_DIR:-dist}"
-mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$build_dir/PluginShelf.iconset" "$output"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$output"
 read -r -a architectures <<< "${BUILD_ARCHS:-arm64 x86_64}"
 archive=PluginShelf-universal.zip
+versioned_archive=""
 if [[ "${#architectures[@]}" -eq 1 ]]; then
     archive="PluginShelf-${architectures[0]}.zip"
+else
+    version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { printf 'Invalid app version: %s\n' "$version" >&2; exit 1; }
+    versioned_archive="PluginShelf-$version-universal.zip"
 fi
 bins=()
 for arch in "${architectures[@]}"; do
     triple="$arch-apple-macosx$MACOSX_DEPLOYMENT_TARGET"
     # Keep the SDK used for linking distinct from the deployment target.
     build_flags=(--build-system native --scratch-path "$scratch_path" --triple "$triple" --sdk "$sdk_path"
+        -Xswiftc -Osize
         -Xlinker -platform_version -Xlinker macos -Xlinker "$MACOSX_DEPLOYMENT_TARGET" -Xlinker "$sdk_version")
+    if (( ${sdk_version%%.*} >= 27 )); then
+        build_flags+=(-Xswiftc -D -Xswiftc SHELF_MACOS27_SDK)
+    fi
     swift build -c release "${build_flags[@]}" --product PluginShelf
     bin_dir=$(swift build -c release "${build_flags[@]}" --show-bin-path)
     bins+=("$bin_dir/PluginShelf")
 done
 lipo -create "${bins[@]}" -output "$bundle/Contents/MacOS/PluginShelf"
+# Ship the release executable without debugger symbols or its local symbol table.
+xcrun strip -x -S "$bundle/Contents/MacOS/PluginShelf"
 cp Resources/Info.plist "$bundle/Contents/Info.plist"
-swift scripts/icon.swift "$build_dir/PluginShelf.iconset"
-iconutil -c icns "$build_dir/PluginShelf.iconset" -o "$bundle/Contents/Resources/PluginShelf.icns"
+cp Resources/InstallerShelf-LICENSE.txt "$bundle/Contents/Resources/InstallerShelf-LICENSE.txt"
+cp Resources/PluginShelf.icns "$bundle/Contents/Resources/PluginShelf.icns"
 codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime --entitlements Resources/Automation.entitlements "$bundle"
 codesign --verify --strict --all-architectures "$bundle"
 ditto -c -k --keepParent "$bundle" "$build_dir/$archive"
-# Only replace the two products owned by this script.
+# Stage the public ZIP under its versioned name and keep the existing CI name.
+if [[ -n "$versioned_archive" ]]; then
+    cp "$build_dir/$archive" "$build_dir/$versioned_archive"
+fi
 ditto "$bundle" "$output/PluginShelf.app"
+if [[ -n "$versioned_archive" ]]; then
+    mv -f "$build_dir/$versioned_archive" "$output/$versioned_archive"
+    shasum -a 256 "$output/$versioned_archive"
+fi
 mv -f "$build_dir/$archive" "$output/$archive"
 codesign --verify --strict --all-architectures "$output/PluginShelf.app"
 shasum -a 256 "$output/$archive"

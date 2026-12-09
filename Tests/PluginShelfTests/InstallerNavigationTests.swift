@@ -1,0 +1,253 @@
+import AppKit
+import InstallerShelfCore
+import InstallerShelfWorkflow
+import SwiftUI
+import Testing
+import Vision
+@testable import PluginShelf
+@testable import RackCore
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["PLUGIN_SHELF_NATIVE_UI"] == "1"))
+func installerNavigationAndActionsInSameWindow() async throws {
+    _ = NSApplication.shared
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let downloads = root.appendingPathComponent("Downloads")
+    try fm.createDirectory(at: downloads, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let file = downloads.appendingPathComponent("Keyboard Kit.pkg")
+    try Data("fixture".utf8).write(to: file)
+    let larger = downloads.appendingPathComponent("Extra Installer.dmg")
+    try Data(repeating: 42, count: 320).write(to: larger)
+    let installers = ShelfModel(store: ShelfStore(locations: ShelfLocations(downloads: downloads, stateDirectory: root.appendingPathComponent("State"))))
+    let suite = "test.PluginShelf.nativeNavigation." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let plugins = Model(defaults: defaults)
+    for (name, format) in [("Button 2", Format.clap), ("Button 10", .vst3)] {
+        plugins.inventory.plugins.append(Plugin(path: "/" + name, name: name, format: format, scope: "当前用户",
+                                                version: "1.0", bundleID: name, modified: Date(), link: false))
+    }
+    plugins.selected = ["/Button 2"]
+    plugins.inventoryReady = true
+    plugins.receiptReady = true
+    let host = NSHostingView(rootView: MainView().environment(plugins).environmentObject(installers)
+        .defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_CN")))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1190, height: 740),
+                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.makeKeyAndOrderFront(nil)
+    defer { window.close() }
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(installers.snapshot == nil)
+    func views(_ view: NSView) -> [NSView] {
+        guard !view.isHidden else { return [] }
+        return [view] + view.subviews.flatMap(views)
+    }
+    func verifyInspectorLayout(in table: NSTableView, key: String) async throws {
+        let viewport = try #require(table.enclosingScrollView)
+        let widthWithInspector = viewport.bounds.width
+        defaults.set(false, forKey: key)
+        try await Task.sleep(for: .milliseconds(320))
+        #expect(viewport.bounds.width > widthWithInspector + 150)
+        defaults.set(true, forKey: key)
+        try await Task.sleep(for: .milliseconds(45))
+        defaults.set(false, forKey: key)
+        try await Task.sleep(for: .milliseconds(45))
+        defaults.set(true, forKey: key)
+        try await Task.sleep(for: .milliseconds(330))
+        #expect(abs(viewport.bounds.width - widthWithInspector) <= 1)
+    }
+
+    func clickHeader(_ title: String) async throws -> NSTableView {
+        let tables = views(host).compactMap { $0 as? NSTableView }
+        let table = try #require(tables.first { $0.headerView != nil && $0.tableColumns.contains { $0.title == title } },
+                                 "表头 \(title)，窗口中的列 \(tables.map { $0.tableColumns.map(\.title) })")
+        let index = try #require(table.tableColumns.firstIndex { $0.title == title })
+        let header = try #require(table.headerView)
+        let buttons = try #require(header.accessibilityChildren())
+        try #require(buttons.indices.contains(index))
+        let cell = try #require(buttons[index] as? NSObject)
+        if cell.responds(to: NSSelectorFromString("accessibilityPerformPress")) {
+            let pressed = (cell as AnyObject).accessibilityPerformPress()
+            try #require(pressed == true)
+        } else {
+            // AppKit 15 exposes table header presses through the original accessibility action API.
+            let action = NSSelectorFromString("accessibilityPerformAction:")
+            try #require(cell.responds(to: action))
+            _ = cell.perform(action, with: NSAccessibility.Action.press.rawValue)
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        return table
+    }
+    let catalogTable = try await clickHeader("插件")
+    #expect(plugins.catalogSort.order == .reverse && plugins.visibleCatalog.first?.plugin.name == "Button 10")
+    _ = try await clickHeader("插件")
+    #expect(plugins.catalogSort.order == .forward && plugins.visibleCatalog.first?.plugin.name == "Button 2")
+    _ = try await clickHeader("格式")
+    #expect(plugins.catalogOrder == .format && plugins.selected == ["/Button 2"])
+    #expect(!catalogTable.sortDescriptors.isEmpty)
+    try await verifyInspectorLayout(in: catalogTable, key: "shelfInspector")
+    #expect(plugins.selected == ["/Button 2"])
+    let firstCell = catalogTable.rect(ofRow: 0)
+    let point = catalogTable.convert(NSPoint(x: firstCell.minX + 20, y: firstCell.midY), to: nil)
+    let rightClick = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+                                                     timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                     eventNumber: 0, clickCount: 1, pressure: 1))
+    let contextMenu = try #require(catalogTable.menu(for: rightClick))
+    let favorite = try #require(contextMenu.item(withTitle: "加入收藏"))
+    let action = try #require(favorite.action)
+    #expect(NSApp.sendAction(action, to: favorite.target, from: favorite))
+    #expect(plugins.favorites == ["/Button 2"])
+    catalogTable.selectRowIndexes(IndexSet(integersIn: 0..<2), byExtendingSelection: false)
+    #expect(plugins.selected == ["/Button 2", "/Button 10"])
+    try pressFixtureButton("安装包", in: window, leading: 174)
+    try await Task.sleep(for: .milliseconds(450))
+    #expect(plugins.page == .installers)
+    #expect(catalogTable.isHiddenOrHasHiddenAncestor)
+    let extra = try #require(installers.snapshot?.downloads.first { $0.name == larger.lastPathComponent })
+    installers.setChecked(false, for: extra)
+    installers.selectedItemID = file.lastPathComponent
+    let installerTable = try await clickHeader("大小")
+    let firstDirection = installers.fileSort.order
+    let firstNames = installers.visibleItems.map(\.name)
+    _ = try await clickHeader("大小")
+    #expect(installers.order == .largest && installers.fileSort.order != firstDirection)
+    #expect(installers.visibleItems.map(\.name) == Array(firstNames.reversed()))
+    try await verifyInspectorLayout(in: installerTable, key: "showInstallerInspector")
+    #expect(installers.selectedItemID == file.lastPathComponent && installers.checkedItems.map(\.name) == [file.lastPathComponent])
+    func press(suffix: String, in target: NSWindow? = nil) throws {
+        try pressFixtureButton(suffix, in: target ?? window)
+    }
+    // Introduce a named installer and a neutral plug-in bundle after the initial page scan.
+    let named = downloads.appendingPathComponent("FabFilter Pro-Q 4.pkg")
+    try Data("opaque".utf8).write(to: named)
+    let bundle = downloads.appendingPathComponent("Keys.clap/Contents/MacOS")
+    try fm.createDirectory(at: bundle, withIntermediateDirectories: true)
+    try Data("fixture".utf8).write(to: bundle.appendingPathComponent("Keys"))
+    try press(suffix: "键识别插件安装包")
+    let end = ContinuousClock.now + .seconds(20)
+    while (window.attachedSheet == nil || installers.busy != nil) && ContinuousClock.now < end {
+        try await Task.sleep(for: .milliseconds(30))
+    }
+    let sheet = try #require(window.attachedSheet)
+    let report = try #require(installers.recognitionReport)
+    #expect(report.phase == .complete && report.groups[.confirmed]?.first?.item.name == "Keys.clap")
+    #expect(report.groups[.possible]?.first?.item.name == named.lastPathComponent)
+    try await Task.sleep(for: .milliseconds(300))
+    try press(suffix: "全选已确认", in: sheet)
+    #expect(installers.selectedPlugins(in: report).map(\.name) == ["Keys.clap"])
+    try await Task.sleep(for: .milliseconds(200))
+    let recognitionRoot = try #require(sheet.contentView)
+    let recognitionRows = try #require(views(recognitionRoot).compactMap { $0 as? NSTableView }.first { $0.numberOfRows == 1 })
+    let dark = sheet.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    let fill = NSColor(ShelfColors(dark: dark, contrast: false, showBorders: false).rowSelection)
+    #expect(try NativeRowBitmap(root: recognitionRoot).hasRowFill(fill, at: 0, in: recognitionRows))
+    try press(suffix: "取消全选已确认", in: sheet)
+    #expect(installers.selectedPlugins(in: report).isEmpty)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(try !NativeRowBitmap(root: recognitionRoot).hasRowFill(fill, at: 0, in: recognitionRows))
+    try press(suffix: "疑似 1", in: sheet)
+    try press(suffix: "完成", in: sheet)
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(window.attachedSheet == nil && installers.recognitionReport == nil)
+    let newItem = try #require(installers.snapshot?.downloads.first { $0.name == named.lastPathComponent })
+    installers.setChecked(false, for: newItem)
+    try await Task.sleep(for: .milliseconds(150))
+    try press(suffix: "归档 1 项")
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(!fm.fileExists(atPath: file.path))
+    try press(suffix: "已归档")
+    try await Task.sleep(for: .milliseconds(250))
+    _ = try await clickHeader("格式")
+    #expect(installers.page == .archive && installers.order == .format)
+    try press(suffix: "整理记录")
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(installers.page == .history && plugins.page == .installers)
+    let historyTable = try await clickHeader("归档项目")
+    let direction = try #require(historyTable.sortDescriptors.first).ascending
+    _ = try await clickHeader("归档项目")
+    #expect(historyTable.sortDescriptors.first?.ascending != direction)
+    try press(suffix: "销本批")
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(try Data(contentsOf: file) == Data("fixture".utf8))
+    let custom = root.appendingPathComponent("Studio Library", isDirectory: true)
+    try fm.createDirectory(at: custom, withIntermediateDirectories: false)
+    try Data("fixture".utf8).write(to: custom.appendingPathComponent("Custom.pkg"))
+    // AppKit owns the panel UI in a separate process. Run the real chooser and cancel it inside its modal loop.
+    var visited = false
+    let deadline = Date().addingTimeInterval(5)
+    let timer = Timer(timeInterval: 0.1, repeats: true) { timer in
+        MainActor.assumeIsolated {
+            if let panel = NSApp.modalWindow as? NSOpenPanel {
+                visited = true
+                #expect(panel.canChooseDirectories && !panel.canChooseFiles && !panel.allowsMultipleSelection)
+                timer.invalidate()
+                panel.cancel(nil)
+            } else if Date() > deadline {
+                timer.invalidate()
+                NSApp.abortModal()
+            }
+        }
+    }
+    RunLoop.main.add(timer, forMode: .modalPanel)
+    defer { timer.invalidate() }
+    try press(suffix: "选择文件夹")
+    try #require(visited && installers.isDefaultFolder && installers.page == .history)
+    installers.chooseFolder(custom)
+    let folderDeadline = ContinuousClock.now + .seconds(8)
+    while (installers.isDefaultFolder || installers.busy != nil) && ContinuousClock.now < folderDeadline {
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    try #require(installers.folderName == "Studio Library" && installers.visibleItems.map(\.name) == ["Custom.pkg"])
+    try await Task.sleep(for: .milliseconds(200))
+    try press(suffix: "恢复默认")
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(installers.isDefaultFolder && installers.snapshot?.downloads.contains { $0.name == file.lastPathComponent } == true)
+    try pressFixtureButton("插件库", in: window, leading: 174)
+    try await Task.sleep(for: .milliseconds(250))
+    #expect(plugins.page == .library && host.window === window)
+    #expect(catalogTable.window === window && views(host).contains { $0 === catalogTable })
+    #expect(plugins.selected == ["/Button 2", "/Button 10"])
+    plugins.page = .vault
+    try await Task.sleep(for: .milliseconds(80))
+    plugins.focusLibrarySearch()
+    try await Task.sleep(for: .milliseconds(230))
+    #expect(plugins.page == .library && window.firstResponder is NSTextView)
+}
+
+// Dispatch the native click only to this test window.
+@MainActor
+func pressFixtureButton(_ suffix: String, in clickWindow: NSWindow, leading: CGFloat? = nil) throws {
+    let host = try #require(clickWindow.contentView)
+    host.layoutSubtreeIfNeeded()
+    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    let image = try #require(bitmap.cgImage)
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.recognitionLanguages = ["zh-Hans", "en-US"]
+    request.usesLanguageCorrection = false
+    try VNImageRequestHandler(cgImage: image).perform([request])
+    let labels = (request.results ?? []).filter { observation in
+        if let leading { return observation.boundingBox.midX * host.bounds.width < leading }
+        return true
+    }.compactMap { $0.topCandidates(1).first }
+    func normalized(_ label: String) -> String {
+        label.filter { !$0.isWhitespace && !".…⋯•·".contains($0) }
+    }
+    let wanted = normalized(suffix)
+    let label = try #require(labels.first { normalized($0.string) == wanted } ??
+                             labels.first { normalized($0.string).hasSuffix(wanted) },
+                             "按钮文字 \(suffix)，当前窗口文字 \(labels.map(\.string))")
+    let box = try #require(try label.boundingBox(for: label.string.startIndex..<label.string.endIndex)).boundingBox
+    let point = host.convert(CGPoint(x: host.bounds.width * box.midX,
+        y: host.bounds.height * (host.isFlipped ? 1 - box.midY : box.midY)), to: nil)
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: clickWindow.windowNumber, context: nil,
+            eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+        clickWindow.sendEvent(event)
+    }
+}
